@@ -4,16 +4,14 @@
 
 [![arXiv](https://img.shields.io/badge/arXiv-2611.39292-b31b1b.svg)](https://arxiv.org/abs/2611.39292)
 [![Project Page](https://img.shields.io/badge/Project-Website-0ea5e9.svg)](https://zeying-gong.github.io/TrackWAM-Web/)
-[![Benchmark](https://img.shields.io/badge/%F0%9F%A4%97%20Benchmark-ForkTrack--Bench-f59e0b.svg)](https://huggingface.co/datasets/zgong313/ForkTrack-Bench)
-[![Training Data](https://img.shields.io/badge/ModelScope-TrackData%20(837%20Scenes)-6366f1.svg)](https://www.modelscope.cn/datasets/a597836509/TrackData)
-[![Weights HF](https://img.shields.io/badge/%F0%9F%A4%97%20Weights-TrackWAM--v1-10b981.svg)](https://huggingface.co/zgong313/TrackWAM-v1-baseline)
-[![Weights MS](https://img.shields.io/badge/ModelScope-TrackWAM--v1%20Mirror-8b5cf6.svg)](https://www.modelscope.cn/models/a597836509/TrackWAM-v1-baseline)
+[![Dataset](https://img.shields.io/badge/%F0%9F%A4%97%20Dataset-ForkTrack--Bench-f59e0b.svg)](https://huggingface.co/datasets/zgong313/ForkTrack-Bench)
+[![Om AI Research](https://img.shields.io/badge/Om%20AI-Research-1f2937.svg)](https://om-ai-lab.github.io/)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-**Zeying Gong**<sup>1</sup>, Heting Ying<sup>2</sup>, Peng Liu<sup>2</sup>, Yangyi Zhong<sup>1</sup>, Rong Li<sup>1</sup>, **Tiancheng Zhao**<sup>2,3†</sup>, **Junwei Liang**<sup>1,4†</sup>
+Zeying Gong<sup>1</sup>, Heting Ying<sup>2</sup>, Peng Liu<sup>2</sup>, Yangyi Zhong<sup>1</sup>, Rong Li<sup>1</sup>, Tiancheng Zhao<sup>2,3†</sup>, Junwei Liang<sup>1,4†</sup>
 
 <sup>1</sup>The Hong Kong University of Science and Technology (Guangzhou) &middot;
-<sup>2</sup>[Om AI Research](https://om-ai-lab.github.io/) &middot;
+<sup>2</sup>Om AI Research &middot;
 <sup>3</sup>Binjiang Institute of Zhejiang University &middot;
 <sup>4</sup>HKUST
 <br>
