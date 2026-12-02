@@ -111,15 +111,20 @@ pip install -r requirements.txt
 
 ### 2. 准备评测集与 3DGS 场景（`ForkTrack-Bench`）
 
-如需在 **ForkTrack-Bench** 上进行闭环评测，请先下载评测集清单、场景划分与任务配置（约 `188 MB`）：
+如需在 **ForkTrack-Bench** 上进行闭环评测，请下载评测集清单、场景划分与任务配置（约 `188 MB`）：
 
 ```bash
-python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench
+# 方式 1（推荐，最快）：直接 git clone 评测集仓库
+git clone https://huggingface.co/datasets/zgong313/ForkTrack-Bench ./data/ForkTrack-Bench
+python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench --inspect-only
+
+# 方式 2：通过 Hugging Face Hub 按子集下载（支持 --suites stt / dt / bft）
+python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench --suites stt
 ```
 
 由于 `ForkTrack-Bench` 不重复托管底层 3DGS 场景资产，在 Isaac Sim 中运行闭环仿真还需要配套的 **InteriorGS** 3DGS（`USDZ`）场景与碰撞网格文件。请参考 **[InteriorGS](https://github.com/manycore-research/InteriorGS)** 与 **[SAGE-3D](https://github.com/Galery23/SAGE-3D)** 官方仓库完成场景获取与仿真环境配置（[`spatialverse/SAGE-3D_InteriorGS_usdz`](https://huggingface.co/datasets/spatialverse/SAGE-3D_InteriorGS_usdz) &middot; [`spatialverse/SAGE-3D_Collision_Mesh`](https://huggingface.co/datasets/spatialverse/SAGE-3D_Collision_Mesh)）。
 
-> *提示*：如果你只想快速体验离线推理（无需下载 `ForkTrack-Bench` 或配置 Isaac Sim），可直接跳到第 3 步，使用仓库自带的 8 帧室内样例片段（`assets/sample_clip/`）或你自己的视频运行。
+> *说明*：目前即可通过第 4 步的 `serve_policy.py` 或 `TrackWAMv1Session` 将 `TrackWAM-v1` 接入任意仿真或真机控制循环；独立解耦版 Isaac Sim 闭环评测套件 **Coming Soon**。如果你只想快速体验离线推理（无需下载 `ForkTrack-Bench` 或配置 Isaac Sim），可直接跳到第 3 步使用仓库自带样例片段（`assets/sample_clip/`）或你自己的视频。
 
 ### 3. 运行独立推理 Demo
 
@@ -136,7 +141,7 @@ python demo_infer.py --mode uwb --output outputs/demo_uwb.png
 python demo_infer.py --source modelscope --output outputs/demo_rgb.png
 ```
 
-也支持直接输入**你自己的 MP4/MOV 第一视角视频**，只需指定首帧目标边界框 `[x1 y1 x2 y2]`：
+也支持直接输入**你自己的 MP4/MOV 第一视角视频**（需系统安装 `ffmpeg` 或 `pip install opencv-python`），只需指定首帧目标边界框 `[x1 y1 x2 y2]`：
 
 ```bash
 python demo_infer.py \
@@ -164,7 +169,15 @@ python demo_infer.py \
 
 </details>
 
-### 4. Python API 调用示例
+### 4. Python API 与 HTTP 策略服务
+
+如需跨进程或跨容器对接仿真器（如 Isaac Sim、Habitat）或真机 ROS2 控制节点，可直接启动轻量 HTTP 策略服务（提供 `GET /health`、`POST /reset`、`POST /act`）：
+
+```bash
+python serve_policy.py --host 127.0.0.1 --port 8765 --mode rgb
+```
+
+或在 Python 中直接调用 `TrackWAMv1Session`：
 
 ```python
 from PIL import Image
@@ -224,7 +237,9 @@ TrackWAM/
 │   ├── sample_clip/         # 仓库内置 8 帧第一视角样例片段 + clip.json
 │   └── demo_preview_uwb.png # RGB + 鸟瞰轨迹输出示例图
 ├── demo_infer.py            # 样例片段与自定义 --video 视频推理脚本
+├── serve_policy.py          # 轻量 HTTP 策略服务（/health, /reset, /act）
 ├── requirements.txt
+├── README.md                # 英文主文档
 └── LICENSE                  # Apache-2.0
 ```
 

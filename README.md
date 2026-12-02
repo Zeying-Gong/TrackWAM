@@ -111,15 +111,20 @@ pip install -r requirements.txt
 
 ### 2. Prepare Benchmark & 3DGS Scenes (`ForkTrack-Bench`)
 
-To evaluate on **ForkTrack-Bench**, first download the evaluation manifests, scene splits, and episode configs (`~188 MB`):
+To evaluate on **ForkTrack-Bench**, download the evaluation manifests, scene splits, and episode configs (`~188 MB`):
 
 ```bash
-python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench
+# Option 1 (fastest): git clone the benchmark repository directly
+git clone https://huggingface.co/datasets/zgong313/ForkTrack-Bench ./data/ForkTrack-Bench
+python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench --inspect-only
+
+# Option 2: download via Hugging Face Hub (supports --suites stt / dt / bft for a single suite)
+python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench --suites stt
 ```
 
 Because `ForkTrack-Bench` does not re-host the underlying 3DGS scene files, closed-loop evaluation in Isaac Sim additionally requires the **InteriorGS** 3DGS (`USDZ`) scenes and collision meshes. Please follow the setup instructions in **[InteriorGS](https://github.com/manycore-research/InteriorGS)** and **[SAGE-3D](https://github.com/Galery23/SAGE-3D)** ([`spatialverse/SAGE-3D_InteriorGS_usdz`](https://huggingface.co/datasets/spatialverse/SAGE-3D_InteriorGS_usdz) &middot; [`spatialverse/SAGE-3D_Collision_Mesh`](https://huggingface.co/datasets/spatialverse/SAGE-3D_Collision_Mesh)).
 
-> *Tip*: If you only want a quick standalone inference check without downloading `ForkTrack-Bench` or Isaac Sim, skip straight to Step 3 using the bundled 8-frame sample clip (`assets/sample_clip/`) or your own video.
+> *Note*: You can already connect `TrackWAM-v1` to any simulator or robot control loop via `serve_policy.py` or `TrackWAMv1Session` (Step 4); our standalone Isaac Sim evaluation harness is **coming soon**. For a quick offline check without downloading `ForkTrack-Bench`, skip straight to Step 3 using the bundled sample clip (`assets/sample_clip/`) or your own video.
 
 ### 3. Run Standalone Inference Demo
 
@@ -136,7 +141,7 @@ python demo_infer.py --mode uwb --output outputs/demo_uwb.png
 python demo_infer.py --source modelscope --output outputs/demo_rgb.png
 ```
 
-Run on **your own MP4/MOV egocentric video** by passing a first-frame target bounding box `[x1 y1 x2 y2]`:
+Run on **your own MP4/MOV egocentric video** (requires `ffmpeg` or `opencv-python`) by passing a first-frame target bounding box `[x1 y1 x2 y2]`:
 
 ```bash
 python demo_infer.py \
@@ -164,7 +169,15 @@ python demo_infer.py \
 
 </details>
 
-### 4. Python API
+### 4. Python API & HTTP Policy Server
+
+For closed-loop integration across processes or containers (e.g. Isaac Sim, Habitat, or ROS2), launch the lightweight HTTP server (`GET /health`, `POST /reset`, `POST /act`):
+
+```bash
+python serve_policy.py --host 127.0.0.1 --port 8765 --mode rgb
+```
+
+Or call `TrackWAMv1Session` directly in Python:
 
 ```python
 from PIL import Image
@@ -224,7 +237,9 @@ TrackWAM/
 │   ├── sample_clip/         # 8-frame egocentric sample clip + clip.json
 │   └── demo_preview_uwb.png # Sample RGB + BEV trajectory output
 ├── demo_infer.py            # Out-of-the-box clip & custom --video inference CLI
+├── serve_policy.py          # Lightweight HTTP policy server (/health, /reset, /act)
 ├── requirements.txt
+├── README_zh.md             # Chinese documentation
 └── LICENSE                  # Apache-2.0
 ```
 

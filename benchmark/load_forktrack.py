@@ -62,11 +62,17 @@ def summarize_benchmark(root: str | Path) -> dict[str, object]:
         if not suite_dir.is_dir():
             continue
         json_files = sorted(suite_dir.rglob("*.json"))
-        gz_files = sorted(suite_dir.rglob("*.json.gz"))
-        summary["suites"][suite] = {
-            "json_files": len(json_files),
-            "json_gz_files": len(gz_files),
-        }
+        info: dict[str, object] = {"json_files": len(json_files)}
+        manifest_path = suite_dir / "manifest.json"
+        if manifest_path.is_file():
+            manifest = json.loads(manifest_path.read_text())
+            episodes = manifest.get("episodes", []) if isinstance(manifest, dict) else manifest
+            if isinstance(episodes, list):
+                info["episodes"] = len(episodes)
+                scenes = {ep["scene"] for ep in episodes if isinstance(ep, dict) and "scene" in ep}
+                if scenes:
+                    info["scenes"] = len(scenes)
+        summary["suites"][suite] = info
     return summary
 
 
@@ -85,8 +91,18 @@ def main() -> None:
         default=list(SUITES),
         help="Evaluation suites to fetch (default: stt dt bft).",
     )
+    parser.add_argument(
+        "--inspect-only",
+        action="store_true",
+        help="Inspect an already-downloaded --local-dir (e.g. from git clone) without downloading.",
+    )
     args = parser.parse_args()
-    root = download_forktrack_bench(local_dir=args.local_dir, suites=args.suites)
+    if args.inspect_only:
+        if args.local_dir is None:
+            raise ValueError("--inspect-only requires --local-dir.")
+        root = args.local_dir
+    else:
+        root = download_forktrack_bench(local_dir=args.local_dir, suites=args.suites)
     print(json.dumps(summarize_benchmark(root), indent=2))
 
 
