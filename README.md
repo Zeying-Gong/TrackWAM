@@ -196,6 +196,8 @@ Download and inspect `ForkTrack-Bench` manifests and scene splits locally:
 python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench
 ```
 
+> **3DGS Scene Assets & Simulator Prerequisite**: `ForkTrack-Bench` provides episode recipes, scene splits, and evaluation manifests without re-hosting the underlying 3DGS scene files. To run closed-loop evaluation in Isaac Sim, please obtain the **InteriorGS** 3DGS (`USDZ`) scenes and collision meshes and follow the setup instructions from **[InteriorGS](https://github.com/manycore-research/InteriorGS)** and **[SAGE-3D](https://github.com/Galery23/SAGE-3D)** ([`spatialverse/SAGE-3D_InteriorGS_usdz`](https://huggingface.co/datasets/spatialverse/SAGE-3D_InteriorGS_usdz) &middot; [`spatialverse/SAGE-3D_Collision_Mesh`](https://huggingface.co/datasets/spatialverse/SAGE-3D_Collision_Mesh)).
+
 ---
 
 ## 📂 Repository Layout
@@ -223,7 +225,7 @@ TrackWAM/
 
 ## 🙏 Acknowledgements & Links
 
-We thank the open-source communities behind [DINOv2](https://github.com/facebookresearch/dinov2), [NVIDIA Isaac Sim / Isaac Lab](https://developer.nvidia.com/isaac/sim), [InteriorGS](https://interiorgs.github.io/), and [EVT-Bench / TrackVLA](https://github.com/wsakobe/TrackVLA).
+We thank the open-source communities behind [DINOv2](https://github.com/facebookresearch/dinov2), [NVIDIA Isaac Sim / Isaac Lab](https://developer.nvidia.com/isaac/sim), [InteriorGS](https://github.com/manycore-research/InteriorGS), [SAGE-3D](https://github.com/Galery23/SAGE-3D), and [EVT-Bench / TrackVLA](https://github.com/wsakobe/TrackVLA).
 
 - **Om AI Lab (联汇科技)**: [Homepage & Blogs](https://om-ai-lab.github.io/) &middot; [GitHub (`om-ai-lab`)](https://github.com/om-ai-lab) &middot; [Hugging Face (`omlab`)](https://huggingface.co/omlab)
 - **Project Page**: [https://zeying-gong.github.io/TrackWAM-Web/](https://zeying-gong.github.io/TrackWAM-Web/)
