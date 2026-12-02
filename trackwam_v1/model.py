@@ -396,12 +396,138 @@ def euler_sample(
     return sample
 
 
+DINOV2_VITS14_URL = "https://dl.fbaipublicfiles.com/dinov2/dinov2_vits14/dinov2_vits14_pretrain.pth"
+
+
+class _DINOv2PatchEmbed(nn.Module):
+    def __init__(self, patch_size: int = 14, in_chans: int = 3, embed_dim: int = 384) -> None:
+        super().__init__()
+        self.proj = nn.Conv2d(in_chans, embed_dim, kernel_size=patch_size, stride=patch_size)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.proj(x).flatten(2).transpose(1, 2)
+
+
+class _DINOv2Attention(nn.Module):
+    def __init__(self, dim: int = 384, num_heads: int = 6) -> None:
+        super().__init__()
+        self.num_heads = num_heads
+        self.scale = (dim // num_heads) ** -0.5
+        self.qkv = nn.Linear(dim, dim * 3, bias=True)
+        self.proj = nn.Linear(dim, dim, bias=True)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        b, n, c = x.shape
+        qkv = self.qkv(x).reshape(b, n, 3, self.num_heads, c // self.num_heads)
+        q, k, v = torch.unbind(qkv, 2)
+        q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
+        x = F.scaled_dot_product_attention(q, k, v)
+        x = x.transpose(1, 2).reshape(b, n, c)
+        return self.proj(x)
+
+
+class _DINOv2LayerScale(nn.Module):
+    def __init__(self, dim: int = 384) -> None:
+        super().__init__()
+        self.gamma = nn.Parameter(torch.ones(dim))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x * self.gamma
+
+
+class _DINOv2Mlp(nn.Module):
+    def __init__(self, dim: int = 384, hidden_dim: int = 1536) -> None:
+        super().__init__()
+        self.fc1 = nn.Linear(dim, hidden_dim, bias=True)
+        self.fc2 = nn.Linear(hidden_dim, dim, bias=True)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.fc2(F.gelu(self.fc1(x)))
+
+
+class _DINOv2Block(nn.Module):
+    def __init__(self, dim: int = 384, num_heads: int = 6) -> None:
+        super().__init__()
+        self.norm1 = nn.LayerNorm(dim, eps=1e-6)
+        self.attn = _DINOv2Attention(dim=dim, num_heads=num_heads)
+        self.ls1 = _DINOv2LayerScale(dim)
+        self.norm2 = nn.LayerNorm(dim, eps=1e-6)
+        self.mlp = _DINOv2Mlp(dim=dim, hidden_dim=dim * 4)
+        self.ls2 = _DINOv2LayerScale(dim)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = x + self.ls1(self.attn(self.norm1(x)))
+        x = x + self.ls2(self.mlp(self.norm2(x)))
+        return x
+
+
+class DINOv2ViTS14(nn.Module):
+    """Self-contained pure-PyTorch Meta DINOv2 ViT-S/14 (no torch.hub repo or xFormers required)."""
+
+    def __init__(
+        self,
+        *,
+        img_size: int = 518,
+        patch_size: int = 14,
+        embed_dim: int = 384,
+        depth: int = 12,
+        num_heads: int = 6,
+    ) -> None:
+        super().__init__()
+        self.patch_size = patch_size
+        self.embed_dim = embed_dim
+        num_patches = (img_size // patch_size) ** 2
+        self.cls_token = nn.Parameter(torch.zeros(1, 1, embed_dim))
+        self.pos_embed = nn.Parameter(torch.zeros(1, num_patches + 1, embed_dim))
+        self.mask_token = nn.Parameter(torch.zeros(1, embed_dim))
+        self.patch_embed = _DINOv2PatchEmbed(patch_size=patch_size, embed_dim=embed_dim)
+        self.blocks = nn.ModuleList(_DINOv2Block(dim=embed_dim, num_heads=num_heads) for _ in range(depth))
+        self.norm = nn.LayerNorm(embed_dim, eps=1e-6)
+
+    def interpolate_pos_encoding(self, x: torch.Tensor, w: int, h: int) -> torch.Tensor:
+        previous_dtype = x.dtype
+        npatch = x.shape[1] - 1
+        n_orig = self.pos_embed.shape[1] - 1
+        if npatch == n_orig and w == h:
+            return self.pos_embed
+        pos_embed = self.pos_embed.float()
+        class_pos_embed = pos_embed[:, 0]
+        patch_pos_embed = pos_embed[:, 1:]
+        dim = x.shape[-1]
+        w0 = w // self.patch_size
+        h0 = h // self.patch_size
+        m = int(math.sqrt(n_orig))
+        sx = float(w0 + 0.1) / m
+        sy = float(h0 + 0.1) / m
+        patch_pos_embed = F.interpolate(
+            patch_pos_embed.reshape(1, m, m, dim).permute(0, 3, 1, 2),
+            mode="bicubic",
+            antialias=False,
+            scale_factor=(sx, sy),
+        )
+        patch_pos_embed = patch_pos_embed.permute(0, 2, 3, 1).view(1, -1, dim)
+        return torch.cat((class_pos_embed.unsqueeze(0), patch_pos_embed), dim=1).to(previous_dtype)
+
+    def forward_features(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+        b, _, w, h = x.shape
+        x = self.patch_embed(x)
+        x = torch.cat((self.cls_token.expand(b, -1, -1), x), dim=1)
+        x = x + self.interpolate_pos_encoding(x, w, h)
+        for blk in self.blocks:
+            x = blk(x)
+        x_norm = self.norm(x)
+        return {
+            "x_norm_clstoken": x_norm[:, 0],
+            "x_norm_patchtokens": x_norm[:, 1:],
+        }
+
+
 def load_dinov2_vits14(
     *,
     dinov2_repo: str | Path | None = None,
     dinov2_weights: str | Path | None = None,
 ) -> nn.Module:
-    """Load the frozen Meta DINOv2 ViT-S/14 visual backbone."""
+    """Load the frozen Meta DINOv2 ViT-S/14 visual backbone (pure PyTorch by default)."""
     if dinov2_repo is not None:
         model = torch.hub.load(
             str(dinov2_repo),
@@ -409,15 +535,17 @@ def load_dinov2_vits14(
             source="local",
             pretrained=(dinov2_weights is None),
         )
-    else:
-        model = torch.hub.load(
-            "facebookresearch/dinov2",
-            "dinov2_vits14",
-            pretrained=(dinov2_weights is None),
-        )
+        if dinov2_weights is not None:
+            raw = torch.load(str(dinov2_weights), map_location="cpu", weights_only=True)
+            model.load_state_dict({k.removeprefix("module."): v for k, v in raw.items()}, strict=True)
+        return model.eval().requires_grad_(False)
+
+    model = DINOv2ViTS14()
     if dinov2_weights is not None:
         raw = torch.load(str(dinov2_weights), map_location="cpu", weights_only=True)
-        model.load_state_dict({k.removeprefix("module."): v for k, v in raw.items()}, strict=True)
+    else:
+        raw = torch.hub.load_state_dict_from_url(DINOV2_VITS14_URL, map_location="cpu", weights_only=True)
+    model.load_state_dict({k.removeprefix("module."): v for k, v in raw.items()}, strict=True)
     return model.eval().requires_grad_(False)
 
 
