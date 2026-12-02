@@ -4,7 +4,7 @@
 
 [![arXiv](https://img.shields.io/badge/arXiv-2611.39292-b31b1b.svg)](https://arxiv.org/abs/2611.39292)
 [![Project Page](https://img.shields.io/badge/Project-Website-0ea5e9.svg)](https://zeying-gong.github.io/TrackWAM-Web/)
-[![Dataset](https://img.shields.io/badge/%F0%9F%A4%97%20Dataset-ForkTrack--Bench-f59e0b.svg)](https://huggingface.co/datasets/zgong313/ForkTrack-Bench)
+[![Dataset](https://img.shields.io/badge/Dataset-ForkTrack--Bench-f59e0b.svg?logo=huggingface&logoColor=white)](https://huggingface.co/datasets/zgong313/ForkTrack-Bench)
 [![Om AI Research](https://img.shields.io/badge/Om%20AI-Research-1f2937.svg)](https://om-ai-lab.github.io/)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
@@ -29,7 +29,7 @@ Zeying Gong<sup>1</sup>, Heting Ying<sup>2</sup>, Peng Liu<sup>2</sup>, Yangyi Z
 
 ## 🔥 News & Release Roadmap
 
-- **[2026-12]** Released **ForkTrack-Bench** ([🤗 HF](https://huggingface.co/datasets/zgong313/ForkTrack-Bench)), **TrackData** ([ModelScope](https://www.modelscope.cn/datasets/a597836509/TrackData)), and **`TrackWAM-v1`** inference code & weights ([🤗 HF](https://huggingface.co/zgong313/TrackWAM-v1-baseline) / [ModelScope](https://www.modelscope.cn/models/a597836509/TrackWAM-v1-baseline)).
+- **[2026-12]** Released **ForkTrack-Bench** ([Hugging Face](https://huggingface.co/datasets/zgong313/ForkTrack-Bench)), **TrackData** ([ModelScope](https://www.modelscope.cn/datasets/a597836509/TrackData)), and **`TrackWAM-v1`** inference code & weights ([Hugging Face](https://huggingface.co/zgong313/TrackWAM-v1-baseline) / [ModelScope](https://www.modelscope.cn/models/a597836509/TrackWAM-v1-baseline)).
 - **[2026-11]** Preprint available on [arXiv:2611.39292](https://arxiv.org/abs/2611.39292) and real-robot demos live on our [Project Page](https://zeying-gong.github.io/TrackWAM-Web/).
 
 > **Note**: This repo currently ships **`TrackWAM-v1`** (a standalone PyTorch baseline supporting RGB-only and RGB + optional UWB inference; UWB improves robustness). Full training code and paper checkpoints are **coming soon**.
@@ -88,7 +88,7 @@ Closed-loop tracking rollouts executed with **`TrackWAM-v1`** (`zgong313/TrackWA
 
 | Model | Modalities | Status | Weights |
 | :--- | :---: | :---: | :---: |
-| **`TrackWAM-v1`** | RGB-only & RGB+UWB | ✅ Released | [🤗 Hugging Face](https://huggingface.co/zgong313/TrackWAM-v1-baseline) &middot; [ModelScope](https://www.modelscope.cn/models/a597836509/TrackWAM-v1-baseline) |
+| **`TrackWAM-v1`** | RGB-only & RGB+UWB | ✅ Released | [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-TrackWAM--v1-f59e0b.svg?logo=huggingface&logoColor=white)](https://huggingface.co/zgong313/TrackWAM-v1-baseline) [![ModelScope](https://img.shields.io/badge/ModelScope-TrackWAM--v1-624aff.svg?logo=modelscope&logoColor=white)](https://www.modelscope.cn/models/a597836509/TrackWAM-v1-baseline) |
 | **`TrackWAM`** *(Full)* | RGB-only & RGB+UWB | ⏳ Coming Soon | — |
 
 ---
@@ -106,9 +106,21 @@ cd TrackWAM
 pip install -r requirements.txt
 ```
 
-### 2. Run Out-of-the-Box Inference Demo
+### 2. Prepare Benchmark & 3DGS Scenes (`ForkTrack-Bench`)
 
-On first run, `demo_infer.py` automatically downloads `trackwam_v1_baseline.pt` (`1.32 GB`) from Hugging Face (or use `--source modelscope` in mainland China) and the official Meta DINOv2 ViT-S/14 weights (`84 MB`):
+To evaluate on **ForkTrack-Bench**, first download the evaluation manifests, scene splits, and episode configs (`~188 MB`):
+
+```bash
+python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench
+```
+
+Because `ForkTrack-Bench` does not re-host the underlying 3DGS scene files, closed-loop evaluation in Isaac Sim additionally requires the **InteriorGS** 3DGS (`USDZ`) scenes and collision meshes. Please follow the setup instructions in **[InteriorGS](https://github.com/manycore-research/InteriorGS)** and **[SAGE-3D](https://github.com/Galery23/SAGE-3D)** ([`spatialverse/SAGE-3D_InteriorGS_usdz`](https://huggingface.co/datasets/spatialverse/SAGE-3D_InteriorGS_usdz) &middot; [`spatialverse/SAGE-3D_Collision_Mesh`](https://huggingface.co/datasets/spatialverse/SAGE-3D_Collision_Mesh)).
+
+> *Tip*: If you only want a quick standalone inference check without downloading `ForkTrack-Bench` or Isaac Sim, skip straight to Step 3 using the bundled 8-frame sample clip (`assets/sample_clip/`) or your own video.
+
+### 3. Run Standalone Inference Demo
+
+On first run, `demo_infer.py` automatically downloads `trackwam_v1_baseline.pt` (`1.32 GB`) from Hugging Face (or use `--source modelscope`) and the official Meta DINOv2 ViT-S/14 weights (`84 MB`):
 
 ```bash
 # RGB-only tracking on the bundled indoor clip (default: --mode rgb)
@@ -117,7 +129,7 @@ python demo_infer.py --output outputs/demo_rgb.png
 # RGB + optional UWB tracking on the bundled indoor clip
 python demo_infer.py --mode uwb --output outputs/demo_uwb.png
 
-# Mainland China mirror (ModelScope, requires `pip install modelscope`)
+# ModelScope mirror (requires `pip install modelscope`)
 python demo_infer.py --source modelscope --output outputs/demo_rgb.png
 ```
 
@@ -149,7 +161,7 @@ python demo_infer.py \
 
 </details>
 
-### 3. Python API
+### 4. Python API
 
 ```python
 from PIL import Image
@@ -186,17 +198,9 @@ out1 = session.step(
 We host the **Evaluation Benchmark** and **Training Split** separately following standard practice:
 
 | Split | Scenes | Episodes | Tasks | Host |
-| :--- | :---: | :---: | :---: | :--- |
-| **Evaluation Benchmark (`ForkTrack-Bench`)** | 75 held-out | 900 | `STT` / `DT` / `BFT` | [🤗 zgong313/ForkTrack-Bench](https://huggingface.co/datasets/zgong313/ForkTrack-Bench) |
-| **Training Split (`TrackData`)** | 837 train | 34,103 | `STT` / `DT` / `BFT` | [ModelScope a597836509/TrackData](https://www.modelscope.cn/datasets/a597836509/TrackData) |
-
-Download and inspect `ForkTrack-Bench` manifests and scene splits locally:
-
-```bash
-python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench
-```
-
-> **3DGS Scene Assets & Simulator Prerequisite**: `ForkTrack-Bench` provides episode recipes, scene splits, and evaluation manifests without re-hosting the underlying 3DGS scene files. To run closed-loop evaluation in Isaac Sim, please obtain the **InteriorGS** 3DGS (`USDZ`) scenes and collision meshes and follow the setup instructions from **[InteriorGS](https://github.com/manycore-research/InteriorGS)** and **[SAGE-3D](https://github.com/Galery23/SAGE-3D)** ([`spatialverse/SAGE-3D_InteriorGS_usdz`](https://huggingface.co/datasets/spatialverse/SAGE-3D_InteriorGS_usdz) &middot; [`spatialverse/SAGE-3D_Collision_Mesh`](https://huggingface.co/datasets/spatialverse/SAGE-3D_Collision_Mesh)).
+| :--- | :---: | :---: | :---: | :---: |
+| **Evaluation Benchmark (`ForkTrack-Bench`)** | 75 held-out | 900 | `STT` / `DT` / `BFT` | [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-ForkTrack--Bench-f59e0b.svg?logo=huggingface&logoColor=white)](https://huggingface.co/datasets/zgong313/ForkTrack-Bench) |
+| **Training Split (`TrackData`)** | 837 train | 34,103 | `STT` / `DT` / `BFT` | [![ModelScope](https://img.shields.io/badge/ModelScope-TrackData-624aff.svg?logo=modelscope&logoColor=white)](https://www.modelscope.cn/datasets/a597836509/TrackData) |
 
 ---
 
@@ -227,7 +231,7 @@ TrackWAM/
 
 We thank the open-source communities behind [DINOv2](https://github.com/facebookresearch/dinov2), [NVIDIA Isaac Sim / Isaac Lab](https://developer.nvidia.com/isaac/sim), [InteriorGS](https://github.com/manycore-research/InteriorGS), [SAGE-3D](https://github.com/Galery23/SAGE-3D), and [EVT-Bench / TrackVLA](https://github.com/wsakobe/TrackVLA).
 
-- **Om AI Lab (联汇科技)**: [Homepage & Blogs](https://om-ai-lab.github.io/) &middot; [GitHub (`om-ai-lab`)](https://github.com/om-ai-lab) &middot; [Hugging Face (`omlab`)](https://huggingface.co/omlab)
+- **Om AI Lab**: [Homepage](https://om-ai-lab.github.io/) &middot; [GitHub](https://github.com/om-ai-lab) &middot; [Hugging Face](https://huggingface.co/omlab)
 - **Project Page**: [https://zeying-gong.github.io/TrackWAM-Web/](https://zeying-gong.github.io/TrackWAM-Web/)
 
 ---
