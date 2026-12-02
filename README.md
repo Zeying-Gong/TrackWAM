@@ -29,21 +29,21 @@ Zeying Gong<sup>1</sup>, Heting Ying<sup>2</sup>, Peng Liu<sup>2</sup>, Yangyi Z
 
 ## 🔥 News & Release Roadmap
 
-- **[2026-12]** Released **ForkTrack-Bench** (75 held-out scenes / 900 episodes on [Hugging Face](https://huggingface.co/datasets/zgong313/ForkTrack-Bench)), **TrackData** (837 training scenes / 34,103 episodes on [ModelScope](https://www.modelscope.cn/datasets/a597836509/TrackData)), and our out-of-the-box runnable **`TrackWAM-v1` Starter / Baseline Preview** inference code & weights ([🤗 HF](https://huggingface.co/zgong313/TrackWAM-v1-baseline) / [ModelScope](https://www.modelscope.cn/models/a597836509/TrackWAM-v1-baseline)).
-- **[2026-11]** Preprint available on [arXiv:2611.39292](https://arxiv.org/abs/2611.39292) and real-robot comparison demos live on our [Project Page](https://zeying-gong.github.io/TrackWAM-Web/).
+- **[2026-12]** Released **ForkTrack-Bench** ([🤗 HF](https://huggingface.co/datasets/zgong313/ForkTrack-Bench)), **TrackData** ([ModelScope](https://www.modelscope.cn/datasets/a597836509/TrackData)), and **`TrackWAM-v1`** inference code & weights ([🤗 HF](https://huggingface.co/zgong313/TrackWAM-v1-baseline) / [ModelScope](https://www.modelscope.cn/models/a597836509/TrackWAM-v1-baseline)).
+- **[2026-11]** Preprint available on [arXiv:2611.39292](https://arxiv.org/abs/2611.39292) and real-robot demos live on our [Project Page](https://zeying-gong.github.io/TrackWAM-Web/).
 
-> **Pre-Acceptance Release Note**: This repository currently ships **`TrackWAM-v1` (Starter / Baseline Preview)**—a self-contained pure-PyTorch inference package and slimmed baseline checkpoint supporting both **RGB-only** and **RGB + optional UWB** tracking out of the box. `TrackWAM-v1` is an early baseline architecture released for immediate community experimentation (with optional UWB conditioning noticeably improving robustness). **The full SOTA paper architecture, training pipeline, and final paper checkpoints will be released upon paper acceptance.**
+> **Note**: This repo currently ships **`TrackWAM-v1`** (a standalone PyTorch baseline supporting RGB-only and RGB + optional UWB inference; UWB improves robustness). Full training code and paper checkpoints are **coming soon**.
 
-- [x] **ForkTrack-Bench** paper-frozen evaluation suites (`STT` / `DT` / `BFT`)
+- [x] **ForkTrack-Bench** evaluation suites (`STT` / `DT` / `BFT`)
 - [x] **TrackData** 837-scene training split
-- [x] **TrackWAM-v1 (Starter / Baseline Preview)** standalone inference (`RGB-only` & `RGB+UWB`), custom video demo & slimmed weights
-- [ ] **Full SOTA TrackWAM Paper Model, Training Pipeline & Checkpoints** *(to be released upon acceptance)*
+- [x] **TrackWAM-v1** inference code & weights (`RGB-only` & `RGB+UWB`)
+- [ ] **Full TrackWAM** model, training code & checkpoints *(coming soon)*
 
 ---
 
 ## 🎥 TrackWAM-v1 Closed-Loop Rollout Demos
 
-Closed-loop tracking rollouts executed with the publicly released **`TrackWAM-v1` baseline preview** (`zgong313/TrackWAM-v1-baseline`) across **EVT-Bench** and **ForkTrack-Bench** (`STT` / `DT` / `BFT`). For real-robot Unitree Go2 comparisons (walkway, crowded plaza, indoor corridors), please visit the [Project Page](https://zeying-gong.github.io/TrackWAM-Web/).
+Closed-loop tracking rollouts executed with **`TrackWAM-v1`** (`zgong313/TrackWAM-v1-baseline`) across **EVT-Bench** and **ForkTrack-Bench** (`STT` / `DT` / `BFT`). For real-robot Unitree Go2 comparisons, please visit the [Project Page](https://zeying-gong.github.io/TrackWAM-Web/).
 
 <table>
   <tr>
@@ -80,22 +80,16 @@ Closed-loop tracking rollouts executed with the publicly released **`TrackWAM-v1
   <img src="assets/figures/architecture.webp" alt="TrackWAM Overall Architecture" width="94%">
 </p>
 
-*Figure: Overall TrackWAM paper framework combining causal egocentric perception, target appearance & optional geometric conditioning, a predictive World Expert, and a rectified-flow Action Expert. The current pre-acceptance codebase exposes the lightweight `TrackWAM-v1` baseline inference graph (frozen pure-PyTorch DINOv2 ViT-S/14 &rarr; 3-layer Read-Write-Read Goal Adapter &rarr; 16-block Layerwise Rectified-Flow Action Expert).*
-
-### Highlights
-- **Predictive World-Action Modeling**: Unifies target-conditioned visual representation and continuous SE(2) trajectory generation (`0.7 s` horizon) via 4-step rectified-flow Euler integration.
-- **Flexible Modality Conditioning**: Supports **RGB-only** tracking from a single first-frame bounding box as well as **RGB + optional polar UWB** (`[range_m, bearing_rad]`) fusion.
-- **Zero-Friction Pure-PyTorch Inference**: Completely self-contained (`trackwam_v1/model.py`), requiring **no** `xFormers`, **no** `torch.hub` code downloads, and running identically across Python 3.9–3.12 (`~56 ms` on RTX 4090 / `~70 ms` on RTX 3090).
-- **ForkTrack-Bench**: 912 photorealistic InteriorGS 3DGS scenes in Isaac Sim with factorized pedestrian appearances and paired counterfactual future branches (`STT` / `DT` / `BFT`).
+*Figure: Overview of the TrackWAM World-Action framework.*
 
 ---
 
 ## 📦 Model Zoo
 
-| Model | Modalities | Status | Weights (Global / China Mirror) | Notes |
-| :--- | :---: | :---: | :---: | :--- |
-| **`TrackWAM-v1`** *(Baseline Preview)* | RGB-only & RGB+UWB | ✅ Released | [🤗 Hugging Face](https://huggingface.co/zgong313/TrackWAM-v1-baseline) &middot; [ModelScope](https://www.modelscope.cn/models/a597836509/TrackWAM-v1-baseline) | Slimmed fp32 inference checkpoint (`1.32 GB`, 385 tensors, step 59,065) |
-| **`TrackWAM`** *(Full Paper SOTA)* | RGB-only & RGB+UWB | ⏳ Pending | *Upon paper acceptance* | Full paper model, training code & final paper checkpoints |
+| Model | Modalities | Status | Weights |
+| :--- | :---: | :---: | :---: |
+| **`TrackWAM-v1`** | RGB-only & RGB+UWB | ✅ Released | [🤗 Hugging Face](https://huggingface.co/zgong313/TrackWAM-v1-baseline) &middot; [ModelScope](https://www.modelscope.cn/models/a597836509/TrackWAM-v1-baseline) |
+| **`TrackWAM`** *(Full)* | RGB-only & RGB+UWB | ⏳ Coming Soon | — |
 
 ---
 
