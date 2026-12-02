@@ -5,13 +5,16 @@
 [![arXiv](https://img.shields.io/badge/arXiv-2611.39292-b31b1b.svg)](https://arxiv.org/abs/2611.39292)
 [![Project Page](https://img.shields.io/badge/Project-Website-0ea5e9.svg)](https://zeying-gong.github.io/TrackWAM-Web/)
 [![Dataset](https://img.shields.io/badge/Dataset-ForkTrack--Bench-f59e0b.svg?logo=huggingface&logoColor=white)](https://huggingface.co/datasets/zgong313/ForkTrack-Bench)
-[![Om AI Research](https://img.shields.io/badge/Om%20AI-Research-1f2937.svg)](https://om-ai-lab.github.io/)
-[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Om AI Research](https://img.shields.io/badge/Om%20AI-Research-7c3aed.svg)](https://om-ai-lab.github.io/)
+[![License](https://img.shields.io/badge/License-Apache--2.0-10b981.svg)](LICENSE)
+
+**English** | [简体中文](README_zh.md)
 
 Zeying Gong<sup>1</sup>, Heting Ying<sup>2</sup>, Peng Liu<sup>2</sup>, Yangyi Zhong<sup>1</sup>, Rong Li<sup>1</sup>, Tiancheng Zhao<sup>2,3†</sup>, Junwei Liang<sup>1,4†</sup>
 
 <sup>1</sup>The Hong Kong University of Science and Technology (Guangzhou) &middot;
-<sup>2</sup>Om AI Research &middot;
+<sup>2</sup>Om AI Research
+<br>
 <sup>3</sup>Binjiang Institute of Zhejiang University &middot;
 <sup>4</sup>HKUST
 <br>
