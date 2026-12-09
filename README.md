@@ -26,7 +26,7 @@ Zeying Gong<sup>1</sup>, Heting Ying<sup>2</sup>, Peng Liu<sup>2</sup>, Yangyi Z
   <img src="assets/figures/teaser.webp" alt="TrackWAM Teaser: Modular Pipelines vs MLLM-Based Methods vs TrackWAM" width="94%">
 </p>
 
-> **TL;DR**: **TrackWAM** formulates embodied visual tracking as a lightweight **World-Action Model** that learns predictive target dynamics and generates smooth planar SE(2) trajectories directly from egocentric observations—avoiding the compounding drift of modular pipelines and the high latency of multi-billion-parameter MLLMs. We also introduce **ForkTrack-Bench**, a 3DGS-based benchmark spanning 912 photorealistic indoor scenes and 35,003 episodes across Single-Target (`STT`), Distracted (`DT`), and counterfactual Branched Future Tracking (`BFT`).
+> **TL;DR**: **TrackWAM** formulates embodied visual tracking as a lightweight **World-Action Model** that learns predictive target dynamics and generates smooth planar SE(2) trajectories directly from egocentric observations—avoiding the compounding drift of modular pipelines and the high latency of multi-billion-parameter MLLMs. We also introduce **ForkTrack-Bench**, a 3DGS-based benchmark spanning 912 photorealistic 3DGS scenes and 35,003 episodes across Single-Target (`STT`), Distracted (`DT`), and counterfactual Branched Future Tracking (`BFT`).
 
 ---
 
@@ -40,6 +40,8 @@ Zeying Gong<sup>1</sup>, Heting Ying<sup>2</sup>, Peng Liu<sup>2</sup>, Yangyi Z
 - [x] **ForkTrack-Bench** evaluation suites (`STT` / `DT` / `BFT`)
 - [x] **TrackData** 837-scene training split
 - [x] **TrackWAM-v1** inference code & weights (`RGB-only` & `RGB+UWB`)
+- [x] **EVT-Bench (Habitat)** closed-loop evaluation harness (`benchmark/eval_evt_bench.py`)
+- [x] **ForkTrack-Bench (Isaac Sim 4.5)** closed-loop evaluation harness (`benchmark/eval_forktrack_bench.py`)
 - [ ] **Full TrackWAM** model, training code & checkpoints *(coming soon)*
 
 ---
@@ -114,17 +116,22 @@ pip install -r requirements.txt
 To evaluate on **ForkTrack-Bench**, download the evaluation manifests, scene splits, and episode configs (`~188 MB`):
 
 ```bash
-# Option 1 (fastest): git clone the benchmark repository directly
+# Option 1 (fastest): git clone the benchmark repository and verify all 900 frozen episodes (STT / DT / BFT)
 git clone https://huggingface.co/datasets/zgong313/ForkTrack-Bench ./data/ForkTrack-Bench
 python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench --inspect-only
+for s in stt dt bft; do (cd ./data/ForkTrack-Bench/benchmark/$s && python verify.py); done
 
 # Option 2: download via Hugging Face Hub (supports --suites stt / dt / bft for a single suite)
-python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench --suites stt
+python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench --suites stt dt bft
+
+# Optional: download the 837-scene TrackData training split from ModelScope
+pip install modelscope
+modelscope download --dataset a597836509/TrackData --local-dir ./data/TrackData
 ```
 
 Because `ForkTrack-Bench` does not re-host the underlying 3DGS scene files, closed-loop evaluation in Isaac Sim additionally requires the **InteriorGS** 3DGS (`USDZ`) scenes and collision meshes. Please follow the setup instructions in **[InteriorGS](https://github.com/manycore-research/InteriorGS)** and **[SAGE-3D](https://github.com/Galery23/SAGE-3D)** ([`spatialverse/SAGE-3D_InteriorGS_usdz`](https://huggingface.co/datasets/spatialverse/SAGE-3D_InteriorGS_usdz) &middot; [`spatialverse/SAGE-3D_Collision_Mesh`](https://huggingface.co/datasets/spatialverse/SAGE-3D_Collision_Mesh)).
 
-> *Note*: You can already connect `TrackWAM-v1` to any simulator or robot control loop via `serve_policy.py` or `TrackWAMv1Session` (Step 4); our standalone Isaac Sim evaluation harness is **coming soon**. For a quick offline check without downloading `ForkTrack-Bench`, skip straight to Step 3 using the bundled sample clip (`assets/sample_clip/`) or your own video.
+> *Tip*: Once the 3DGS scenes and Isaac Sim 4.5 character/robot USD assets are prepared, run closed-loop `STT` / `DT` / `BFT` evaluation directly via `benchmark/eval_forktrack_bench.py` (Step 6). For a quick offline check without setting up Isaac Sim, skip straight to Step 3 using the bundled sample clip (`assets/sample_clip/`) or your own video.
 
 ### 3. Run Standalone Inference Demo
 
@@ -207,6 +214,129 @@ out1 = session.step(
 )
 ```
 
+### 5. Closed-Loop Evaluation on EVT-Bench (Habitat)
+
+Set up the **EVT-Bench** environment and datasets (`STT` / `DT` / `AT`, MP3D + HM3D scenes, and humanoid assets) following **[TrackVLA / EVT-Bench](https://github.com/wsakobe/TrackVLA)**, then run `benchmark/eval_evt_bench.py`.
+
+**Option A — Two-environment HTTP mode (recommended when Habitat runs in Python 3.9 and TrackWAM runs in Python 3.10+):**
+
+```bash
+# Terminal 1 (trackwam env): start the dynamically micro-batched TrackWAM-v1 policy server
+python serve_policy.py --host 127.0.0.1 --port 8765 --mode rgb
+
+# Terminal 2 (evt_bench / habitat env): full 1,405-episode STT evaluation (or --mode uwb)
+python benchmark/eval_evt_bench.py \
+  --evt-root /path/to/TrackVLA \
+  --policy-url http://127.0.0.1:8765 \
+  --task stt \
+  --mode rgb \
+  --save-path outputs/evt_stt_rgb
+
+# Multi-worker parallel full 1,405-episode evaluation against one serve_policy.py instance
+# (remainder episodes are distributed evenly across shards by default so 0 episodes are dropped)
+for sid in $(seq 0 9); do
+  python benchmark/eval_evt_bench.py \
+    --evt-root /path/to/TrackVLA \
+    --policy-url http://127.0.0.1:8765 \
+    --task stt --split-num 10 --split-id "$sid" \
+    --mode rgb --save-path "outputs/evt_stt_rgb/shard_${sid}" &
+done
+wait
+```
+
+**Option B — Single-environment direct PyTorch mode (vision-only primary, optional UWB & single-shard runs):**
+
+```bash
+# Full STT validation split (1,405 episodes, vision-only default: --mode rgb; add --source modelscope in Mainland China)
+python benchmark/eval_evt_bench.py \
+  --evt-root /path/to/TrackVLA \
+  --task stt \
+  --mode rgb \
+  --save-path outputs/evt_stt_rgb
+
+# Optional UWB modality (1,405 episodes, RGB + simulated polar UWB)
+python benchmark/eval_evt_bench.py \
+  --evt-root /path/to/TrackVLA \
+  --task stt \
+  --mode uwb \
+  --save-path outputs/evt_stt_uwb
+
+# Single shard test (e.g., shard 0 of 30 -> 47 eps; add --drop-remainder-splits for upstream TrackVLA's 46-ep truncation)
+python benchmark/eval_evt_bench.py \
+  --evt-root /path/to/TrackVLA \
+  --task stt \
+  --split-num 30 --split-id 0 \
+  --mode rgb \
+  --save-path outputs/evt_stt_shard0_rgb
+```
+
+**Reference `TrackWAM-v1` (`zgong313/TrackWAM-v1-baseline`) results on EVT-Bench STT** *(via `benchmark/eval_evt_bench.py`; Paper Table 2 reports the full 32-frame `TrackWAM` model)*:
+
+| Split | Modality (`--mode`) | SR (%) &uarr; | TR (%) &uarr; | CR (%) &darr; |
+| :--- | :---: | :---: | :---: | :---: |
+| **EVT-Bench STT Full Val (`1,405` episodes)** | `rgb` (RGB-only) | **77.86** | **76.96** | **6.76** |
+| **EVT-Bench STT Full Val (`1,405` episodes)** | `uwb` (RGB + UWB) | **91.46** | **84.70** | **3.70** |
+| **EVT-Bench STT Shard 0 (`--split-num 30 --split-id 0`, `47` eps)** | `rgb` (RGB-only) | **89.36** | **88.49** | **4.26** |
+| **EVT-Bench STT Shard 0 (`--split-num 30 --split-id 0`, `47` eps)** | `uwb` (RGB + UWB) | **100.00** | **93.04** | **0.00** |
+
+> **Built-in EVT-Bench runtime alignments**: `benchmark/eval_evt_bench.py` automatically applies all required Habitat simulation alignments out of the box—no manual edits to upstream `TrackVLA` are needed:
+> 1. **Habitat SE(2) single-substep velocity scaling & world clock**: Uses `decode_habitat_action()` (`action_dt / 0.025 = 1.92x` compensation for `RearrangeSim-v2` + `BaseVelNonCylinderAction` single-substep integration at `world_dt = 0.048 s`, ~20.83 Hz) and `sim.get_world_time()` for causal history sampling (unlike `decode_velocity_command()`, which is clamped for real-robot Unitree Go2 control).
+> 2. **MP3D semantic `.ply` orientation fix**: Automatically applies `benchmark/assets/mp3d_semantic_ply_v1.scene_dataset_config.json` (`semantic_up=[0,1,0], semantic_front=[0,0,-1]`) on MP3D episodes so Habitat-Sim does not double-rotate semantic ceiling meshes across the camera (eliminating false zero-bbox initializations and mid-episode semantic drops).
+> 3. **Per-episode avatar, skeleton & camera alignment**: Re-binds each episode's humanoid URDF, SMPL-X controller, and `semantic_id` after `sim.reset()`, enforces square `384x384` (`90°` FOV) Spot jaw sensors, and non-destructively strips arm visual meshes if standard Habitat `hab_spot_arm` assets are installed.
+
+
+### 6. Closed-Loop Evaluation on ForkTrack-Bench (Isaac Sim 4.5)
+
+`benchmark/eval_forktrack_bench.py` runs official 20 Hz closed-loop rollouts across **`STT`**, **`DT`**, and **`BFT`** (`300` episodes per suite) in NVIDIA Isaac Sim 4.5 (set up following **[SAGE-3D](https://github.com/Galery23/SAGE-3D)**). It supports both **Docker-host mode** (`--isaac-docker-image`, when `/isaac-sim` is not installed on the host) and **native container mode** (when executed directly inside an Isaac Sim 4.5 container).
+
+```bash
+# Evaluate STT, DT, or BFT (or --suite all); auto-launches serve_policy.py in deterministic --noise-mode zero
+# (Pass --source modelscope in Mainland China, or --policy-url http://127.0.0.1:8765 to reuse an existing server)
+python benchmark/eval_forktrack_bench.py \
+  --suite stt \
+  --forktrack-dir ./data/ForkTrack-Bench \
+  --sage3d-dir /path/to/SAGE-3D_Official \
+  --assets-dir /path/to/sage3d_assets \
+  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
+  --sim-gpu-id 0 \
+  --save-path outputs/forktrack_stt
+
+# Evaluate Distracted Tracking (DT, 300 episodes) and Branched Future Tracking (BFT, 300 episodes)
+python benchmark/eval_forktrack_bench.py \
+  --suite dt \
+  --forktrack-dir ./data/ForkTrack-Bench \
+  --sage3d-dir /path/to/SAGE-3D_Official \
+  --assets-dir /path/to/sage3d_assets \
+  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
+  --sim-gpu-id 0 \
+  --save-path outputs/forktrack_dt
+
+python benchmark/eval_forktrack_bench.py \
+  --suite bft \
+  --forktrack-dir ./data/ForkTrack-Bench \
+  --sage3d-dir /path/to/SAGE-3D_Official \
+  --assets-dir /path/to/sage3d_assets \
+  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
+  --sim-gpu-id 0 \
+  --save-path outputs/forktrack_bft
+
+# Multi-GPU parallel sharding (e.g. 4 shards across GPUs 0..3; add --save-video to encode 1280x544 dual-view MP4s)
+# Remainder episodes/groups are distributed evenly by default (0 dropped episodes), and BFT keeps every
+# branching cohort (group_id: branch0 -> branch1 -> branch2) on the same shard for shared-prefix verification.
+for sid in 0 1 2 3; do
+  python benchmark/eval_forktrack_bench.py \
+    --suite bft --split-num 4 --split-id "$sid" \
+    --forktrack-dir ./data/ForkTrack-Bench \
+    --sage3d-dir /path/to/SAGE-3D_Official \
+    --assets-dir /path/to/sage3d_assets \
+  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
+    --sim-gpu-id "$sid" --model-gpu-id "$sid" \
+    --save-path outputs/forktrack_bft &
+done
+wait
+python benchmark/eval_forktrack_bench.py --suite bft --save-path outputs/forktrack_bft --summarize-only
+```
+
 ---
 
 ## 📊 ForkTrack-Bench & TrackData
@@ -227,10 +357,14 @@ TrackWAM/
 ├── trackwam_v1/
 │   ├── __init__.py          # Public package exports
 │   ├── model.py             # Self-contained PyTorch DINOv2 + TrackWAM-v1 policy
-│   ├── session.py           # Causal rolling-window session & SE(2) velocity decoder
+│   ├── session.py           # Causal rolling-window session, real-robot & Habitat SE(2) decoders
 │   └── weights.py           # Hugging Face & ModelScope checkpoint resolver
 ├── benchmark/
-│   └── load_forktrack.py    # ForkTrack-Bench downloader & split inspector
+│   ├── assets/                  # MP3D semantic PLY orientation config for Habitat EVT-Bench
+│   ├── forktrack/               # Self-contained Isaac Sim 4.5 runner, scorer & BFT shared-prefix auditor
+│   ├── eval_evt_bench.py        # Official closed-loop EVT-Bench (Habitat) evaluator
+│   ├── eval_forktrack_bench.py  # Official closed-loop ForkTrack-Bench (Isaac Sim 4.5) evaluator
+│   └── load_forktrack.py        # ForkTrack-Bench downloader & split inspector
 ├── assets/
 │   ├── figures/             # Paper teaser & architecture overview figures
 │   ├── demos/               # TrackWAM-v1 closed-loop rollout GIFs (EVT & ForkTrack)

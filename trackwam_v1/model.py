@@ -612,6 +612,33 @@ class TrackWAMv1Model(nn.Module):
         """
         visual = self.encode(rgb)
         tmpl_feat = self.encode(template)
+        return self.predict_from_features(
+            visual=visual,
+            tmpl_feat=tmpl_feat,
+            template_valid=template_valid,
+            polar=polar,
+            uwb_valid=uwb_valid,
+            uwb_age_s=uwb_age_s,
+            times=times,
+            noise=noise,
+            steps=steps,
+        )
+
+    @torch.no_grad()
+    def predict_from_features(
+        self,
+        *,
+        visual: torch.Tensor,
+        tmpl_feat: torch.Tensor,
+        template_valid: torch.Tensor,
+        polar: torch.Tensor,
+        uwb_valid: torch.Tensor,
+        uwb_age_s: torch.Tensor,
+        times: torch.Tensor,
+        noise: torch.Tensor,
+        steps: int | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Run one forward inference step from pre-encoded DINOv2 patch tokens."""
         taps, _ = self.adapter(
             visual=visual,
             template=tmpl_feat,

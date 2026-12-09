@@ -26,7 +26,7 @@ Zeying Gong<sup>1</sup>, Heting Ying<sup>2</sup>, Peng Liu<sup>2</sup>, Yangyi Z
   <img src="assets/figures/teaser.webp" alt="TrackWAM Teaser: Modular Pipelines vs MLLM-Based Methods vs TrackWAM" width="94%">
 </p>
 
-> **核心简介**：**TrackWAM** 将具身视觉目标跟踪建模为轻量级 **World-Action Model（世界-动作模型）**，直接从第一视角观测学习目标预测动力学并生成平滑的平面 SE(2) 轨迹——既避免传统模块化流水线的级联误差漂移，又摆脱数十亿参数多模态大模型（MLLM）的高推理延迟。同时，我们发布基于 3DGS 的评测与训练基准 **ForkTrack-Bench**，涵盖 912 个高保真室内场景、35,003 条轨迹，覆盖单目标跟踪（`STT`）、干扰行人跟踪（`DT`）与反事实分叉未来跟踪（`BFT`）。
+> **核心简介**：**TrackWAM** 将具身视觉目标跟踪建模为轻量级 **World-Action Model（世界-动作模型）**，直接从第一视角观测学习目标预测动力学并生成平滑的平面 SE(2) 轨迹——既避免传统模块化流水线的级联误差漂移，又摆脱数十亿参数多模态大模型（MLLM）的高推理延迟。同时，我们发布基于 3DGS 的评测与训练基准 **ForkTrack-Bench**，涵盖 912 个高保真 3DGS 场景、35,003 条轨迹，覆盖单目标跟踪（`STT`）、干扰行人跟踪（`DT`）与反事实分叉未来跟踪（`BFT`）。
 
 ---
 
@@ -40,6 +40,8 @@ Zeying Gong<sup>1</sup>, Heting Ying<sup>2</sup>, Peng Liu<sup>2</sup>, Yangyi Z
 - [x] **ForkTrack-Bench** 评测集（`STT` / `DT` / `BFT`）
 - [x] **TrackData** 837 场景训练集
 - [x] **TrackWAM-v1** 推理代码与权重（`RGB-only` & `RGB+UWB`）
+- [x] **EVT-Bench（Habitat）** 闭环仿真评测套件（`benchmark/eval_evt_bench.py`）
+- [x] **ForkTrack-Bench（Isaac Sim 4.5）** 闭环仿真评测套件（`benchmark/eval_forktrack_bench.py`）
 - [ ] **完整版 TrackWAM** 模型、训练代码与权重 *（Coming Soon）*
 
 ---
@@ -114,17 +116,22 @@ pip install -r requirements.txt
 如需在 **ForkTrack-Bench** 上进行闭环评测，请下载评测集清单、场景划分与任务配置（约 `188 MB`）：
 
 ```bash
-# 方式 1（推荐，最快）：直接 git clone 评测集仓库
+# 方式 1（推荐，最快）：直接 git clone 评测集仓库并校验全部 900 条冻结轨迹（STT / DT / BFT）
 git clone https://huggingface.co/datasets/zgong313/ForkTrack-Bench ./data/ForkTrack-Bench
 python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench --inspect-only
+for s in stt dt bft; do (cd ./data/ForkTrack-Bench/benchmark/$s && python verify.py); done
 
 # 方式 2：通过 Hugging Face Hub 按子集下载（支持 --suites stt / dt / bft）
-python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench --suites stt
+python benchmark/load_forktrack.py --local-dir ./data/ForkTrack-Bench --suites stt dt bft
+
+# 可选：从魔搭 ModelScope 下载 837 场景 TrackData 训练集
+pip install modelscope
+modelscope download --dataset a597836509/TrackData --local-dir ./data/TrackData
 ```
 
 由于 `ForkTrack-Bench` 不重复托管底层 3DGS 场景资产，在 Isaac Sim 中运行闭环仿真还需要配套的 **InteriorGS** 3DGS（`USDZ`）场景与碰撞网格文件。请参考 **[InteriorGS](https://github.com/manycore-research/InteriorGS)** 与 **[SAGE-3D](https://github.com/Galery23/SAGE-3D)** 官方仓库完成场景获取与仿真环境配置（[`spatialverse/SAGE-3D_InteriorGS_usdz`](https://huggingface.co/datasets/spatialverse/SAGE-3D_InteriorGS_usdz) &middot; [`spatialverse/SAGE-3D_Collision_Mesh`](https://huggingface.co/datasets/spatialverse/SAGE-3D_Collision_Mesh)）。
 
-> *说明*：目前即可通过第 4 步的 `serve_policy.py` 或 `TrackWAMv1Session` 将 `TrackWAM-v1` 接入任意仿真或真机控制循环；独立解耦版 Isaac Sim 闭环评测套件 **Coming Soon**。如果你只想快速体验离线推理（无需下载 `ForkTrack-Bench` 或配置 Isaac Sim），可直接跳到第 3 步使用仓库自带样例片段（`assets/sample_clip/`）或你自己的视频。
+> *提示*：准备好 3DGS 场景与 Isaac Sim 4.5 行人/机器人 USD 资产后，可直接通过第 6 步的 `benchmark/eval_forktrack_bench.py` 运行 `STT` / `DT` / `BFT` 闭环评测。如果你只想快速体验离线推理（无需配置 Isaac Sim），可直接跳到第 3 步使用仓库自带样例片段（`assets/sample_clip/`）或你自己的视频。
 
 ### 3. 运行独立推理 Demo
 
@@ -207,6 +214,128 @@ out1 = session.step(
 )
 ```
 
+### 5. EVT-Bench（Habitat）闭环仿真评测
+
+先按照 **[TrackVLA / EVT-Bench](https://github.com/wsakobe/TrackVLA)** 官方说明准备 Habitat 仿真环境与数据集资产（`STT` / `DT` / `AT`、MP3D + HM3D 场景及行人资产），随后即可直接运行 `benchmark/eval_evt_bench.py`。
+
+**方式 A — 双环境 HTTP 模式（推荐：当 Habitat 运行于 Python 3.9、TrackWAM 运行于 Python 3.10+ 独立环境时）：**
+
+```bash
+# 终端 1（trackwam 环境）：启动支持动态微批推理的 TrackWAM-v1 策略服务
+python serve_policy.py --host 127.0.0.1 --port 8765 --mode rgb
+
+# 终端 2（evt_bench / habitat 环境）：运行全量 1,405 集 STT 闭环评测（或改为 --mode uwb）
+python benchmark/eval_evt_bench.py \
+  --evt-root /path/to/TrackVLA \
+  --policy-url http://127.0.0.1:8765 \
+  --task stt \
+  --mode rgb \
+  --save-path outputs/evt_stt_rgb
+
+# 多进程并发加速全量 1,405 集评测（共用同一个 serve_policy.py；默认均匀分配余数，0 样本丢失）
+for sid in $(seq 0 9); do
+  python benchmark/eval_evt_bench.py \
+    --evt-root /path/to/TrackVLA \
+    --policy-url http://127.0.0.1:8765 \
+    --task stt --split-num 10 --split-id "$sid" \
+    --mode rgb --save-path "outputs/evt_stt_rgb/shard_${sid}" &
+done
+wait
+```
+
+**方式 B — 单环境直接推理模式（默认纯视觉 `RGB-only`，同时支持可选 `RGB + UWB` 与单分片评测）：**
+
+```bash
+# 运行完整 STT 验证集（1,405 集，默认纯视觉 --mode rgb；国内可加 --source modelscope）
+python benchmark/eval_evt_bench.py \
+  --evt-root /path/to/TrackVLA \
+  --task stt \
+  --mode rgb \
+  --save-path outputs/evt_stt_rgb
+
+# 可选 UWB 模态（1,405 集，RGB + 仿真极坐标 UWB）
+python benchmark/eval_evt_bench.py \
+  --evt-root /path/to/TrackVLA \
+  --task stt \
+  --mode uwb \
+  --save-path outputs/evt_stt_uwb
+
+# 评测单个分片（如 30 分片的第 0 分片 -> 默认含余数 47 集；如需复现上游 TrackVLA 整除截断的 46 集可加 --drop-remainder-splits）
+python benchmark/eval_evt_bench.py \
+  --evt-root /path/to/TrackVLA \
+  --task stt \
+  --split-num 30 --split-id 0 \
+  --mode rgb \
+  --save-path outputs/evt_stt_shard0_rgb
+```
+
+**公开基线 `TrackWAM-v1`（`zgong313/TrackWAM-v1-baseline`）在 EVT-Bench STT 上的参考指标** *（由 `benchmark/eval_evt_bench.py` 测得；论文表 2 汇报的为完整版 32 帧 `TrackWAM` 模型）*：
+
+| 评测划分 | 模态（`--mode`） | SR (%) &uarr; | TR (%) &uarr; | CR (%) &darr; |
+| :--- | :---: | :---: | :---: | :---: |
+| **EVT-Bench STT 全量验证集（`1,405` 集）** | `rgb`（纯视觉） | **77.86** | **76.96** | **6.76** |
+| **EVT-Bench STT 全量验证集（`1,405` 集）** | `uwb`（RGB + UWB） | **91.46** | **84.70** | **3.70** |
+| **EVT-Bench STT 第 0 分片（`--split-num 30 --split-id 0`，`47` 集）** | `rgb`（纯视觉） | **89.36** | **88.49** | **4.26** |
+| **EVT-Bench STT 第 0 分片（`--split-num 30 --split-id 0`，`47` 集）** | `uwb`（RGB + UWB） | **100.00** | **93.04** | **0.00** |
+
+> **内置 EVT-Bench 仿真对齐与修复（默认自动生效，无需手动修改上游 `TrackVLA` 源码）**：
+> 1. **Habitat SE(2) 单子步积分补偿与真实仿真时钟**：自动调用 `decode_habitat_action()`（补偿 `RearrangeSim-v2` + `BaseVelNonCylinderAction` 在每个 `0.048 s` 仿真步仅积分单个 `0.025 s` 子步带来的 `1.92x` 速度衰减，约 `20.83 Hz`）并使用 `sim.get_world_time()` 采样因果历史窗口（区别于为 Unitree Go2 真机限幅设计的 `decode_velocity_command()`）。
+> 2. **MP3D 语义 `.ply` 网格旋转修复**：自动对 MP3D 场景加载 `benchmark/assets/mp3d_semantic_ply_v1.scene_dataset_config.json`（`semantic_up=[0,1,0], semantic_front=[0,0,-1]`），消除 Habitat-Sim 对 MP3D 语义天花板网格的二次重力轴旋转遮挡（避免首帧 `[0,0,0,0]` 空框与中途误判跟丢）。
+> 3. **跨 Episode 行人骨骼/语义 ID 重绑定与相机对齐**：每次 `sim.reset()` 后自动更新当前 episode 的行人 URDF、SMPL-X 动作控制器与 `semantic_id`，统一对齐 `384x384`（`90°` 视场角）方形相机传感器，并在检测到标准 Habitat `hab_spot_arm` 机械臂视觉网格遮挡镜头时自动生成无机械臂视觉遮挡的运行时 URDF（不修改原资产目录）。
+
+
+### 6. ForkTrack-Bench（Isaac Sim 4.5）闭环仿真评测
+
+`benchmark/eval_forktrack_bench.py` 提供 **`STT`**、**`DT`** 与 **`BFT`**（每项 `300` 集）在 NVIDIA Isaac Sim 4.5（按 **[SAGE-3D](https://github.com/Galery23/SAGE-3D)** 官方说明配置）下的 `20 Hz` 官方闭环评测，同时支持宿主机 **Docker 模式**（通过 `--isaac-docker-image` 指定 Isaac Sim 4.5 容器镜像）与容器内 **Native 模式**（已在 Isaac Sim 4.5 容器内时直接运行）。
+
+```bash
+# 运行 STT、DT 或 BFT 闭环评测（或传 --suite all）；默认自动以确定性 --noise-mode zero 启动 serve_policy.py
+# （国内可加 --source modelscope，或通过 --policy-url http://127.0.0.1:8765 复用已启动的策略服务）
+python benchmark/eval_forktrack_bench.py \
+  --suite stt \
+  --forktrack-dir ./data/ForkTrack-Bench \
+  --sage3d-dir /path/to/SAGE-3D_Official \
+  --assets-dir /path/to/sage3d_assets \
+  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
+  --sim-gpu-id 0 \
+  --save-path outputs/forktrack_stt
+
+# 运行多行人干扰跟踪（DT，300 集）与反事实分叉未来跟踪（BFT，300 集）
+python benchmark/eval_forktrack_bench.py \
+  --suite dt \
+  --forktrack-dir ./data/ForkTrack-Bench \
+  --sage3d-dir /path/to/SAGE-3D_Official \
+  --assets-dir /path/to/sage3d_assets \
+  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
+  --sim-gpu-id 0 \
+  --save-path outputs/forktrack_dt
+
+python benchmark/eval_forktrack_bench.py \
+  --suite bft \
+  --forktrack-dir ./data/ForkTrack-Bench \
+  --sage3d-dir /path/to/SAGE-3D_Official \
+  --assets-dir /path/to/sage3d_assets \
+  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
+  --sim-gpu-id 0 \
+  --save-path outputs/forktrack_bft
+
+# 多卡并发分片评测（如 4 卡并行；加 --save-video 可自动编码 1280x544 第一+第三双视角 MP4）
+# 默认将除不尽的余数均匀分配至前若干分片（0 丢集），且对 BFT 按 group_id 整组分片并自动运行
+# benchmark/forktrack/verify_shared_prefix.py 审计分叉前共享轨迹与动作的一致性。
+for sid in 0 1 2 3; do
+  python benchmark/eval_forktrack_bench.py \
+    --suite bft --split-num 4 --split-id "$sid" \
+    --forktrack-dir ./data/ForkTrack-Bench \
+    --sage3d-dir /path/to/SAGE-3D_Official \
+    --assets-dir /path/to/sage3d_assets \
+  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
+    --sim-gpu-id "$sid" --model-gpu-id "$sid" \
+    --save-path outputs/forktrack_bft &
+done
+wait
+python benchmark/eval_forktrack_bench.py --suite bft --save-path outputs/forktrack_bft --summarize-only
+```
+
 ---
 
 ## 📊 ForkTrack-Bench 与 TrackData 数据集
@@ -227,10 +356,14 @@ TrackWAM/
 ├── trackwam_v1/
 │   ├── __init__.py          # 公开 API 导出
 │   ├── model.py             # 纯 PyTorch 自包含 DINOv2 + TrackWAM-v1 策略模型
-│   ├── session.py           # 因果滑窗会话管理与 SE(2) 速度解码器
+│   ├── session.py           # 因果滑窗会话管理、真机与 Habitat SE(2) 动作解码器
 │   └── weights.py           # Hugging Face 与 ModelScope 权重自动解析器
 ├── benchmark/
-│   └── load_forktrack.py    # ForkTrack-Bench 下载与划分查看脚本
+│   ├── assets/                  # Habitat EVT-Bench MP3D 语义 PLY 方向修复配置
+│   ├── forktrack/               # 自包含 Isaac Sim 4.5 运行器、计分器与 BFT 共享前缀校验模块
+│   ├── eval_evt_bench.py        # EVT-Bench（Habitat）官方闭环仿真评测脚本
+│   ├── eval_forktrack_bench.py  # ForkTrack-Bench（Isaac Sim 4.5）官方闭环仿真评测脚本
+│   └── load_forktrack.py        # ForkTrack-Bench 下载与划分查看脚本
 ├── assets/
 │   ├── figures/             # 论文 Teaser 与整体架构图
 │   ├── demos/               # TrackWAM-v1 闭环跟踪演示动图（EVT 与 ForkTrack）
