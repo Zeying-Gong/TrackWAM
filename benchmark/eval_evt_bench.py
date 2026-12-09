@@ -892,8 +892,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--evt-root",
         type=Path,
-        required=True,
-        help="Path to EVT-Bench / TrackVLA root directory containing data/, evt_bench/, and habitat-lab/.",
+        default=Path("data/EVT-Bench") if Path("data/EVT-Bench").exists() else None,
+        required=not Path("data/EVT-Bench").exists(),
+        help="Path to EVT-Bench root directory containing data/, evt_bench/, and habitat-lab/ (default: ./data/EVT-Bench if present).",
     )
     parser.add_argument(
         "--task",
@@ -912,7 +913,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--drop-remainder-splits",
         action="store_true",
-        help="Match legacy Habitat/TrackVLA get_splits(allow_uneven_splits=False) truncation (drops N %% split_num episodes).",
+        help="Match legacy Habitat get_splits(allow_uneven_splits=False) truncation (drops N %% split_num episodes).",
     )
     parser.add_argument(
         "--max-episodes",
@@ -1187,6 +1188,13 @@ def main() -> None:
     if args.save_path is None:
         args.save_path = Path(f"outputs/evt_{args.task}_{args.mode}")
     args.save_path.mkdir(parents=True, exist_ok=True)
+
+    if args.gpus and args._worker_range is None:
+        gpu_list = [g.strip() for g in args.gpus.split(",") if g.strip()]
+        if len(gpu_list) == 1:
+            os.environ["CUDA_VISIBLE_DEVICES"] = gpu_list[0]
+            args.sim_gpu_id = 0
+            args.gpus = None
 
     if args._worker_range is not None:
         run_worker_chunk(args, args._worker_range[0], args._worker_range[1])

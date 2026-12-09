@@ -216,20 +216,20 @@ out1 = session.step(
 
 ### 5. EVT-Bench（Habitat）闭环仿真评测
 
-按照 **[TrackVLA / EVT-Bench](https://github.com/wsakobe/TrackVLA)** 官方说明准备好 Habitat 环境与数据集（`STT` / `DT` / `AT`、MP3D + HM3D 场景及行人资产）后，直接运行 `benchmark/eval_evt_bench.py`：
+按照 **[EVT-Bench](https://github.com/wsakobe/TrackVLA)** 官方说明准备好 Habitat 环境与数据集（`STT` / `DT` / `AT`、MP3D + HM3D 场景及行人资产）后，直接运行 `benchmark/eval_evt_bench.py`：
 
 ```bash
 # 运行完整 STT 验证集（1,405 集，默认纯视觉 --mode rgb；-j 8 启动 8 进程并发加速）
-python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt -j 8
+python benchmark/eval_evt_bench.py --evt-root /path/to/EVT-Bench --task stt -j 8
 
 # 可选 UWB 模态（1,405 集，RGB + 仿真极坐标 UWB）
-python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt --mode uwb -j 8
+python benchmark/eval_evt_bench.py --evt-root /path/to/EVT-Bench --task stt --mode uwb -j 8
 
-# 快速评测单个分片（如 30 分片的第 0 分片 -> 47 集）
-python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt --split-num 30 --split-id 0
+# 快速评测单个分片（如 30 分片的第 0 分片 -> 47 集；加 --gpus 3 可指定只用 3 号 GPU）
+python benchmark/eval_evt_bench.py --evt-root /path/to/EVT-Bench --task stt --split-num 30 --split-id 0
 ```
 
-> *提示*：多卡机器可加 `--gpus 0,1,2,3` 将并发进程自动均摊到多张 GPU；国内可加 `--source modelscope`。若 Habitat 运行在未安装 PyTorch 的独立 conda 环境中，可先启动 `python serve_policy.py --port 8765`，再传 `--policy-url http://127.0.0.1:8765`。
+> *提示*：可通过 `--gpus 3` 绑定单张指定 GPU，或 `--gpus 0,1,2,3` 将并发进程自动均摊到多张 GPU；国内可加 `--source modelscope`。若 Habitat 运行在未安装 PyTorch 的独立 conda 环境中，可先启动 `python serve_policy.py --port 8765`，再传 `--policy-url http://127.0.0.1:8765`。
 
 **公开基线 `TrackWAM-v1`（`zgong313/TrackWAM-v1-baseline`）在 EVT-Bench STT 上的参考指标** *（由 `benchmark/eval_evt_bench.py` 测得；论文表 2 汇报的为完整版 32 帧 `TrackWAM` 模型）*：
 
@@ -240,7 +240,7 @@ python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt --spl
 | **EVT-Bench STT 第 0 分片（`--split-num 30 --split-id 0`，`47` 集）** | `rgb`（纯视觉） | **89.36** | **88.49** | **4.26** |
 | **EVT-Bench STT 第 0 分片（`--split-num 30 --split-id 0`，`47` 集）** | `uwb`（RGB + UWB） | **100.00** | **93.04** | **0.00** |
 
-> **内置 EVT-Bench 仿真对齐与修复** *（默认自动生效，无需修改上游 `TrackVLA` 源码）*：
+> **内置 EVT-Bench 仿真对齐与修复** *（默认自动生效，无需修改上游 EVT-Bench 文件）*：
 > 1. **Habitat SE(2) 单子步积分补偿与真实仿真时钟**：自动调用 `decode_habitat_action()`（补偿 `0.048 s` 仿真步仅积分单个 `0.025 s` 子步带来的 `1.92x` 速度衰减，约 `20.83 Hz`）并使用 `sim.get_world_time()` 采样因果历史窗口。
 > 2. **MP3D 语义 `.ply` 网格旋转修复**：自动对 MP3D 场景加载 `benchmark/assets/mp3d_semantic_ply_v1.scene_dataset_config.json`（`semantic_up=[0,1,0], semantic_front=[0,0,-1]`），消除语义天花板网格二次重力旋转遮挡。
 > 3. **跨 Episode 行人重绑定与 `384x384` 相机对齐**：每次 `sim.reset()` 后自动更新行人 URDF、SMPL-X 控制器与 `semantic_id`，统一对齐 `384x384`（`90°` 视场角）传感器，并自动消除标准 `hab_spot_arm` 机械臂视觉遮挡。
@@ -310,7 +310,7 @@ TrackWAM/
 
 ## 🙏 致谢与相关链接
 
-感谢 [DINOv2](https://github.com/facebookresearch/dinov2)、[NVIDIA Isaac Sim / Isaac Lab](https://developer.nvidia.com/isaac/sim)、[InteriorGS](https://github.com/manycore-research/InteriorGS)、[SAGE-3D](https://github.com/Galery23/SAGE-3D) 与 [EVT-Bench / TrackVLA](https://github.com/wsakobe/TrackVLA) 等开源社区工作。
+感谢 [DINOv2](https://github.com/facebookresearch/dinov2)、[NVIDIA Isaac Sim / Isaac Lab](https://developer.nvidia.com/isaac/sim)、[InteriorGS](https://github.com/manycore-research/InteriorGS)、[SAGE-3D](https://github.com/Galery23/SAGE-3D) 与 [EVT-Bench](https://github.com/wsakobe/TrackVLA) 等开源社区工作。
 
 - **Om AI Lab**: [Homepage](https://om-ai-lab.github.io/) &middot; [GitHub](https://github.com/om-ai-lab) &middot; [Hugging Face](https://huggingface.co/omlab)
 - **项目主页**: [https://zeying-gong.github.io/TrackWAM-Web/](https://zeying-gong.github.io/TrackWAM-Web/)

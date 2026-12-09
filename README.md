@@ -216,20 +216,20 @@ out1 = session.step(
 
 ### 5. Closed-Loop Evaluation on EVT-Bench (Habitat)
 
-Set up the **EVT-Bench** environment and datasets (`STT` / `DT` / `AT`, MP3D + HM3D scenes, and humanoid assets) following **[TrackVLA / EVT-Bench](https://github.com/wsakobe/TrackVLA)**, then run `benchmark/eval_evt_bench.py`:
+Set up the **[EVT-Bench](https://github.com/wsakobe/TrackVLA)** environment and dataset assets (`STT` / `DT` / `AT`, MP3D + HM3D scenes, and humanoid assets), then run `benchmark/eval_evt_bench.py`:
 
 ```bash
 # Full STT validation split (1,405 episodes, vision-only default; -j 8 runs 8 parallel workers)
-python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt -j 8
+python benchmark/eval_evt_bench.py --evt-root /path/to/EVT-Bench --task stt -j 8
 
 # Optional UWB modality (1,405 episodes, RGB + simulated polar UWB)
-python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt --mode uwb -j 8
+python benchmark/eval_evt_bench.py --evt-root /path/to/EVT-Bench --task stt --mode uwb -j 8
 
-# Single shard check (e.g., shard 0 of 30 -> 47 episodes)
-python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt --split-num 30 --split-id 0
+# Single shard check (e.g., shard 0 of 30 -> 47 episodes; use --gpus 3 to pin to a specific GPU)
+python benchmark/eval_evt_bench.py --evt-root /path/to/EVT-Bench --task stt --split-num 30 --split-id 0
 ```
 
-> *Tip*: Add `--gpus 0,1,2,3` to distribute parallel workers across multiple GPUs, or `--source modelscope` in Mainland China. If Habitat runs in a separate conda environment without PyTorch, start `python serve_policy.py --port 8765` first and pass `--policy-url http://127.0.0.1:8765`.
+> *Tip*: Pass `--gpus 3` to pin to a single GPU or `--gpus 0,1,2,3` to distribute workers across multiple GPUs (and `--source modelscope` in Mainland China). If Habitat runs in a separate conda environment without PyTorch, start `python serve_policy.py --port 8765` first and pass `--policy-url http://127.0.0.1:8765`.
 
 **Reference `TrackWAM-v1` (`zgong313/TrackWAM-v1-baseline`) results on EVT-Bench STT** *(via `benchmark/eval_evt_bench.py`; Paper Table 2 reports the full 32-frame `TrackWAM` model)*:
 
@@ -240,7 +240,7 @@ python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt --spl
 | **EVT-Bench STT Shard 0 (`--split-num 30 --split-id 0`, `47` eps)** | `rgb` (RGB-only) | **89.36** | **88.49** | **4.26** |
 | **EVT-Bench STT Shard 0 (`--split-num 30 --split-id 0`, `47` eps)** | `uwb` (RGB + UWB) | **100.00** | **93.04** | **0.00** |
 
-> **Built-in EVT-Bench runtime alignments** *(applied automatically without modifying upstream `TrackVLA`)*:
+> **Built-in EVT-Bench runtime alignments** *(applied automatically without modifying upstream EVT-Bench files)*:
 > 1. **Habitat SE(2) single-substep velocity scaling & world clock**: Uses `decode_habitat_action()` (`action_dt / 0.025 = 1.92x` compensation at `world_dt = 0.048 s`, ~20.83 Hz) and `sim.get_world_time()` for causal history sampling.
 > 2. **MP3D semantic `.ply` orientation fix**: Applies `benchmark/assets/mp3d_semantic_ply_v1.scene_dataset_config.json` (`semantic_up=[0,1,0], semantic_front=[0,0,-1]`) on MP3D scenes to prevent ceiling semantic mesh double-rotation.
 > 3. **Per-episode avatar reset & `384x384` camera alignment**: Re-binds each episode's humanoid URDF, SMPL-X controller, and `semantic_id` after `sim.reset()`, enforces square `384x384` (`90°` FOV) sensors, and strips arm visual occlusion if standard Habitat `hab_spot_arm` assets are used.
@@ -310,7 +310,7 @@ TrackWAM/
 
 ## 🙏 Acknowledgements & Links
 
-We thank the open-source communities behind [DINOv2](https://github.com/facebookresearch/dinov2), [NVIDIA Isaac Sim / Isaac Lab](https://developer.nvidia.com/isaac/sim), [InteriorGS](https://github.com/manycore-research/InteriorGS), [SAGE-3D](https://github.com/Galery23/SAGE-3D), and [EVT-Bench / TrackVLA](https://github.com/wsakobe/TrackVLA).
+We thank the open-source communities behind [DINOv2](https://github.com/facebookresearch/dinov2), [NVIDIA Isaac Sim / Isaac Lab](https://developer.nvidia.com/isaac/sim), [InteriorGS](https://github.com/manycore-research/InteriorGS), [SAGE-3D](https://github.com/Galery23/SAGE-3D), and [EVT-Bench](https://github.com/wsakobe/TrackVLA).
 
 - **Om AI Lab**: [Homepage](https://om-ai-lab.github.io/) &middot; [GitHub](https://github.com/om-ai-lab) &middot; [Hugging Face](https://huggingface.co/omlab)
 - **Project Page**: [https://zeying-gong.github.io/TrackWAM-Web/](https://zeying-gong.github.io/TrackWAM-Web/)
