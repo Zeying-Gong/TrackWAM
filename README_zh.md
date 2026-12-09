@@ -229,7 +229,7 @@ python benchmark/eval_evt_bench.py --evt-root /path/to/EVT-Bench --task stt --mo
 python benchmark/eval_evt_bench.py --evt-root /path/to/EVT-Bench --task stt --split-num 30 --split-id 0
 ```
 
-> *提示*：可通过 `--gpus 3` 绑定单张指定 GPU，或 `--gpus 0,1,2,3` 将并发进程自动均摊到多张 GPU；国内可加 `--source modelscope`。若 Habitat 运行在未安装 PyTorch 的独立 conda 环境中，可先启动 `python serve_policy.py --port 8765`，再传 `--policy-url http://127.0.0.1:8765`。
+> *提示*：可通过 `--gpus 3` 绑定单张指定 GPU、`--gpus 0,1,2,3` 将并发进程自动均摊到多张 GPU，或加 `--save-video` 导出每集 MP4 视频；国内可加 `--source modelscope`。若 Habitat 运行在未安装 PyTorch 的独立 conda 环境中，可先启动 `python serve_policy.py --port 8765`，再传 `--policy-url http://127.0.0.1:8765`。
 
 **公开基线 `TrackWAM-v1`（`zgong313/TrackWAM-v1-baseline`）在 EVT-Bench STT 上的参考指标** *（由 `benchmark/eval_evt_bench.py` 测得；论文表 2 汇报的为完整版 32 帧 `TrackWAM` 模型）*：
 

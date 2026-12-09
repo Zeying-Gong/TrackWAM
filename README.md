@@ -229,7 +229,7 @@ python benchmark/eval_evt_bench.py --evt-root /path/to/EVT-Bench --task stt --mo
 python benchmark/eval_evt_bench.py --evt-root /path/to/EVT-Bench --task stt --split-num 30 --split-id 0
 ```
 
-> *Tip*: Pass `--gpus 3` to pin to a single GPU or `--gpus 0,1,2,3` to distribute workers across multiple GPUs (and `--source modelscope` in Mainland China). If Habitat runs in a separate conda environment without PyTorch, start `python serve_policy.py --port 8765` first and pass `--policy-url http://127.0.0.1:8765`.
+> *Tip*: Pass `--gpus 3` to pin to a single GPU, `--gpus 0,1,2,3` to distribute workers across multiple GPUs, `--save-video` to export episode MP4s, or `--source modelscope` in Mainland China. If Habitat runs in a separate conda environment without PyTorch, start `python serve_policy.py --port 8765` first and pass `--policy-url http://127.0.0.1:8765`.
 
 **Reference `TrackWAM-v1` (`zgong313/TrackWAM-v1-baseline`) results on EVT-Bench STT** *(via `benchmark/eval_evt_bench.py`; Paper Table 2 reports the full 32-frame `TrackWAM` model)*:
 

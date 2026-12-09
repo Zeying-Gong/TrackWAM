@@ -32,6 +32,7 @@ import math
 import os
 from pathlib import Path
 import random
+import shutil
 import signal
 import socket
 import subprocess
@@ -47,7 +48,7 @@ os.environ.setdefault("HABITAT_SIM_LOG", "quiet")
 os.environ.setdefault("MAGNUM_LOG", "quiet")
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MP3D_SEMANTIC_CFG = REPO_ROOT / "benchmark" / "assets" / "mp3d_semantic_ply_v1.scene_dataset_config.json"
@@ -632,6 +633,7 @@ def run_worker_chunk(args: argparse.Namespace, start_idx: int, end_idx: int) -> 
             status = "Normal"
             finished = False
             record_infos: list[dict[str, Any]] = []
+            video_frames: list[bytes] = []
 
             try:
                 instruction = env.current_episode.info.get("instruction", None)
@@ -680,6 +682,23 @@ def run_worker_chunk(args: argparse.Namespace, start_idx: int, end_idx: int) -> 
                     too_far_count = 0
 
                 dist = float(np.linalg.norm(robot_agent.base_pos - humanoid_main.base_pos))
+                if args.save_video:
+                    canvas = Image.new("RGB", (384, 432), "#101620")
+                    frame_vis = rgb_pil.copy()
+                    draw_f = ImageDraw.Draw(frame_vis)
+                    if bbox is not None:
+                        draw_f.rectangle(bbox, outline="#55e6ff", width=3)
+                    canvas.paste(frame_vis, (0, 24))
+                    draw_c = ImageDraw.Draw(canvas)
+                    following_now = info["human_following"] == 1.0
+                    draw_c.text((6, 4), f"TrackWAM-v1 ({args.mode}) | step {iter_step} | t={ts:.2f}s", fill="white")
+                    draw_c.text(
+                        (6, 412),
+                        f"follow={int(following_now)} dist={dist:.2f}m act=[{action[0]:.2f},{action[1]:.2f},{action[2]:.2f}]",
+                        fill="#8ff0a4" if following_now else "#ffb18a",
+                    )
+                    video_frames.append(canvas.tobytes())
+
                 record_infos.append(
                     {
                         "step": iter_step,
@@ -736,6 +755,55 @@ def run_worker_chunk(args: argparse.Namespace, start_idx: int, end_idx: int) -> 
 
             (scene_dir / f"{ep_id}_info.json").write_text(json.dumps(record_infos, indent=2), encoding="utf-8")
             (scene_dir / f"{ep_id}.json").write_text(json.dumps(ep_result, indent=2), encoding="utf-8")
+
+            if args.save_video and video_frames:
+                ff_bin = shutil.which("ffmpeg")
+                if ff_bin is None:
+                    try:
+                        import imageio_ffmpeg  # type: ignore
+
+                        ff_bin = imageio_ffmpeg.get_ffmpeg_exe()
+                    except Exception:
+                        ff_bin = None
+                if ff_bin is not None:
+                    videos_dir = save_path / "videos"
+                    videos_dir.mkdir(parents=True, exist_ok=True)
+                    tag = "succ" if succ else status.lower()
+                    mp4_path = videos_dir / f"{scene_key}_ep{ep_id}_{tag}.mp4"
+                    pipe = subprocess.Popen(
+                        [
+                            ff_bin,
+                            "-y",
+                            "-v",
+                            "error",
+                            "-f",
+                            "rawvideo",
+                            "-pix_fmt",
+                            "rgb24",
+                            "-s",
+                            "384x432",
+                            "-r",
+                            "20",
+                            "-i",
+                            "pipe:0",
+                            "-an",
+                            "-c:v",
+                            "libx264",
+                            "-crf",
+                            "20",
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-movflags",
+                            "+faststart",
+                            str(mp4_path),
+                        ],
+                        stdin=subprocess.PIPE,
+                    )
+                    assert pipe.stdin is not None
+                    for raw_frame in video_frames:
+                        pipe.stdin.write(raw_frame)
+                    pipe.stdin.close()
+                    pipe.wait()
 
             ref_steps = lookup_ref_steps(evt_root, args.task, args.ref_step_dir, scene_key, ep_id)
             revised_step = max(ref_steps, iter_step) if ref_steps is not None else iter_step
@@ -806,6 +874,8 @@ def build_raw_worker_cmd(args: argparse.Namespace, start_idx: int, end_idx: int)
     ]
     if args.drop_remainder_splits:
         cmd.append("--drop-remainder-splits")
+    if args.save_video:
+        cmd.append("--save-video")
     if args.exp_config:
         cmd.extend(["--exp-config", args.exp_config])
     if args.policy_url:
@@ -980,6 +1050,11 @@ def parse_args() -> argparse.Namespace:
         help="Optional EVT-Bench track_episode_step directory for reference-length TR normalization.",
     )
     parser.add_argument(
+        "--save-video",
+        action="store_true",
+        help="Encode per-episode rollout MP4 videos under <save_path>/videos/ using ffmpeg.",
+    )
+    parser.add_argument(
         "--save-path",
         type=Path,
         default=None,
@@ -1114,6 +1189,8 @@ def run_parallel_evt_workers(args: argparse.Namespace) -> None:
                 w_cmd.extend(["--exp-config", args.exp_config])
             if args.drop_remainder_splits:
                 w_cmd.append("--drop-remainder-splits")
+            if args.save_video:
+                w_cmd.append("--save-video")
             if args.max_episodes is not None:
                 w_cmd.extend(["--max-episodes", str(args.max_episodes)])
             if args.ref_step_dir is not None:
@@ -1166,6 +1243,15 @@ def run_parallel_evt_workers(args: argparse.Namespace) -> None:
                     seen.add(key)
                     merged_lines.append(json.dumps(rec, allow_nan=False))
         merged_jsonl.write_text("\n".join(merged_lines) + "\n", encoding="utf-8")
+
+        if args.save_video:
+            merged_videos = save_path / "videos"
+            merged_videos.mkdir(parents=True, exist_ok=True)
+            for sid in range(num_w):
+                for mp4 in sorted((shards_root / f"shard_{sid}/videos").glob("*.mp4")):
+                    dst = merged_videos / mp4.name
+                    if not dst.exists():
+                        shutil.move(str(mp4), str(dst))
 
         args.policy_url = policy_url
         summary = summarize_results(args, len(merged_lines), time.time() - t0)
