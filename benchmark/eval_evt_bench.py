@@ -516,6 +516,38 @@ def resolve_evt_workdir(evt_root: Path) -> Path:
     return root
 
 
+def compute_running_evt_metrics(rows: list[dict[str, Any]]) -> tuple[float, float, float]:
+    n = len(rows)
+    if n == 0:
+        return 0.0, 0.0, 0.0
+    sr = 100.0 * sum(int(r["success"]) for r in rows) / n
+    has_ref = any(r.get("ref_step") is not None for r in rows)
+    denom_key = "revised_step" if has_ref else "total_step"
+    tr = 100.0 * sum(int(r["following_step"]) for r in rows) / max(1, sum(int(r[denom_key]) for r in rows))
+    cr = 100.0 * sum(float(r["collision"]) for r in rows) / n
+    return sr, tr, cr
+
+
+def format_evt_episode_line(
+    task: str,
+    rec: dict[str, Any],
+    rows: list[dict[str, Any]],
+    *,
+    total_expected: int | None = None,
+    elapsed_s: float | None = None,
+) -> str:
+    sr, tr, cr = compute_running_evt_metrics(rows)
+    outcome = "SUCCESS" if int(rec["success"]) == 1 else str(rec["status"]).upper()
+    denom = int(rec["revised_step"]) if rec.get("ref_step") is not None else int(rec["total_step"])
+    ep_tr = 100.0 * int(rec["following_step"]) / max(1, denom)
+    cnt = f"{len(rows)}/{total_expected}" if total_expected else f"{len(rows)}"
+    tail = f" ({elapsed_s:.0f}s)" if elapsed_s is not None else ""
+    return (
+        f"[EVT-Bench {task.upper()} | {cnt}] {rec['scene_key']}/ep{rec['episode_id']} -> {outcome} "
+        f"(ep_TR={ep_tr:.1f}%) | SR={sr:.2f}% | TR={tr:.2f}% | CR={cr:.2f}%{tail}"
+    )
+
+
 def count_unique_episodes(jsonl_path: Path) -> list[dict[str, Any]]:
     if not jsonl_path.is_file():
         return []
@@ -824,6 +856,12 @@ def run_worker_chunk(args: argparse.Namespace, start_idx: int, end_idx: int) -> 
             }
             with jsonl_path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(jsonl_row) + "\n")
+
+            if os.environ.get("TRACKWAM_EVT_QUIET_WORKER") != "1":
+                cur_rows = count_unique_episodes(jsonl_path)
+                tot_env = os.environ.get("TRACKWAM_EVT_TOTAL_EXPECTED")
+                tot_exp = int(tot_env) if (tot_env and tot_env.isdigit()) else None
+                print(format_evt_episode_line(args.task, jsonl_row, cur_rows, total_expected=tot_exp), flush=True)
 
 
 def inspect_split_count(args: argparse.Namespace) -> int:
@@ -1207,6 +1245,7 @@ def run_parallel_evt_workers(args: argparse.Namespace) -> None:
 
             w_env = os.environ.copy()
             w_env["CUDA_VISIBLE_DEVICES"] = gpu_list[sid % len(gpu_list)]
+            w_env["TRACKWAM_EVT_QUIET_WORKER"] = "1"
             w_log = (shard_dir / "worker.log").open("a", encoding="utf-8")
             workers.append(
                 subprocess.Popen(
@@ -1218,10 +1257,50 @@ def run_parallel_evt_workers(args: argparse.Namespace) -> None:
                 )
             )
 
+        print("  [info] Initializing Habitat simulators; live SR/TR/CR will print after each episode...", flush=True)
+        seen_live: set[str] = set()
+        live_rows: list[dict[str, Any]] = []
+        # Pre-populate any already-completed episodes when resuming without printing stale lines as brand-new
+        for sid in range(num_w):
+            for rec in count_unique_episodes(shards_root / f"shard_{sid}/episodes.jsonl"):
+                key = f"{rec['scene_key']}/{rec['episode_id']}"
+                if key not in seen_live:
+                    seen_live.add(key)
+                    live_rows.append(rec)
+        if live_rows:
+            sr0, tr0, cr0 = compute_running_evt_metrics(live_rows)
+            print(
+                f"  [resume] Loaded {len(live_rows)} previously completed episodes "
+                f"(SR={sr0:.2f}% | TR={tr0:.2f}% | CR={cr0:.2f}%)",
+                flush=True,
+            )
+
+        def _drain_new_episodes() -> None:
+            for sid in range(num_w):
+                part = shards_root / f"shard_{sid}/episodes.jsonl"
+                if not part.is_file():
+                    continue
+                for line in part.read_text(encoding="utf-8").splitlines(keepends=True):
+                    if not line.endswith("\n") or not line.strip():
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    key = f"{rec['scene_key']}/{rec['episode_id']}"
+                    if key not in seen_live:
+                        seen_live.add(key)
+                        live_rows.append(rec)
+                        print(
+                            format_evt_episode_line(args.task, rec, live_rows, elapsed_s=time.time() - t0),
+                            flush=True,
+                        )
+
         while True:
             rcs = [p.poll() for p in workers]
-            done_eps = sum(len(count_unique_episodes(shards_root / f"shard_{i}/episodes.jsonl")) for i in range(num_w))
+            _drain_new_episodes()
             if all(rc is not None for rc in rcs):
+                _drain_new_episodes()
                 failed = [(i, rc) for i, rc in enumerate(rcs) if rc != 0]
                 if failed:
                     raise RuntimeError(
@@ -1231,8 +1310,7 @@ def run_parallel_evt_workers(args: argparse.Namespace) -> None:
             bad = [(i, rc) for i, rc in enumerate(rcs) if rc is not None and rc != 0]
             if bad:
                 raise RuntimeError(f"Shard worker exited with error {bad}; inspect {shards_root}/shard_*/worker.log")
-            print(f"  [parallel progress] {done_eps} episodes completed ({time.time() - t0:.0f}s elapsed)", flush=True)
-            time.sleep(10.0)
+            time.sleep(0.5)
 
         merged_jsonl = save_path / "episodes.jsonl"
         seen: set[str] = set()
@@ -1314,6 +1392,7 @@ def main() -> None:
         flush=True,
     )
 
+    os.environ["TRACKWAM_EVT_TOTAL_EXPECTED"] = str(target_total)
     jsonl_path = args.save_path.resolve() / "episodes.jsonl"
     for s in range(0, target_total, chunk):
         e = min(target_total, s + chunk)
@@ -1334,13 +1413,6 @@ def main() -> None:
         rows = count_unique_episodes(jsonl_path)
         if not rows or len(rows) < e:
             raise RuntimeError(f"Chunk [{s}:{e}] did not complete (recorded {len(rows)}/{e} episodes).")
-        sr_now = 100.0 * sum(int(r["success"]) for r in rows) / len(rows)
-        print(
-            f"  [progress] {len(rows)}/{target_total} episodes | "
-            f"SR={sr_now:.2f}% ({sum(int(r['success']) for r in rows)}/{len(rows)}) | "
-            f"elapsed={time.time() - t0:.1f}s",
-            flush=True,
-        )
 
     summary = summarize_results(args, target_total, time.time() - t0)
     print(

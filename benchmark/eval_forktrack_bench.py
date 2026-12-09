@@ -758,12 +758,13 @@ def evaluate_suite(
             save_json(state_path, info)
 
         res = json.loads(state_path.read_text(encoding="utf-8"))
+        cur_sum = summarize_suite_results(suite, results_dir)
         prefix_note = f" prefix={res['prefix_audit_status']}" if "prefix_audit_status" in res else ""
         print(
-            f"[{suite.upper()} {idx + 1}/{len(entries)}] {ep_id} -> {res.get('status')} | "
-            f"TR={100.0 * float(res.get('following_rate', 0.0)):.1f}% | "
-            f"collision={res.get('collision')} | actions={res.get('actions')} | "
-            f"wall={res.get('runtime_wall_seconds', 0):.1f}s{prefix_note}",
+            f"[ForkTrack {suite.upper()} | {idx + 1}/{len(entries)}] {ep_id} -> {res.get('status')} "
+            f"(ep_TR={100.0 * float(res.get('following_rate', 0.0)):.1f}%, col={res.get('collision')}, "
+            f"steps={res.get('actions')}, {res.get('runtime_wall_seconds', 0):.1f}s{prefix_note}) | "
+            f"SR={cur_sum['SR']:.2f}% | TR={cur_sum['TR']:.2f}% | CR={cur_sum['CR']:.2f}%",
             flush=True,
         )
 
@@ -934,9 +935,52 @@ def run_multi_gpu_forktrack(args: argparse.Namespace, gpu_list: list[str], suite
             log_file = (args.save_path.resolve() / f"worker_gpu{gpu_id}_s{sid}.log").open("a", encoding="utf-8")
             procs.append(subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True))
 
+        print("  [info] Initializing Isaac Sim workers; live SR/TR/CR will print after each episode...", flush=True)
+        seen_done: dict[str, set[str]] = {s: set() for s in suites}
+        for s in suites:
+            s_out = (args.save_path / s).resolve() if args.suite == "all" else args.save_path.resolve()
+            for jf in sorted((s_out / "results").glob("*.json")):
+                try:
+                    rec = json.loads(jf.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if rec.get("status") and rec.get("status") != "RUNNING":
+                    seen_done[s].add(jf.stem)
+
+        def _drain_forktrack_episodes() -> None:
+            for s in suites:
+                s_out = (args.save_path / s).resolve() if args.suite == "all" else args.save_path.resolve()
+                r_dir = s_out / "results"
+                if not r_dir.is_dir():
+                    continue
+                new_recs: list[dict] = []
+                for jf in sorted(r_dir.glob("*.json")):
+                    if jf.stem in seen_done[s]:
+                        continue
+                    try:
+                        rec = json.loads(jf.read_text(encoding="utf-8"))
+                    except Exception:
+                        continue
+                    if rec.get("status") and rec.get("status") != "RUNNING":
+                        seen_done[s].add(jf.stem)
+                        new_recs.append(rec)
+                if new_recs:
+                    cur_sum = summarize_suite_results(s, r_dir)
+                    for rec in new_recs:
+                        p_note = f" prefix={rec['prefix_audit_status']}" if "prefix_audit_status" in rec else ""
+                        print(
+                            f"[ForkTrack {s.upper()} | {cur_sum['valid_episodes']}] {rec.get('episode_id')} -> {rec.get('status')} "
+                            f"(ep_TR={100.0 * float(rec.get('following_rate', 0.0)):.1f}%, col={rec.get('collision')}, "
+                            f"steps={rec.get('actions')}{p_note}) | "
+                            f"SR={cur_sum['SR']:.2f}% | TR={cur_sum['TR']:.2f}% | CR={cur_sum['CR']:.2f}%",
+                            flush=True,
+                        )
+
         while True:
             rcs = [p.poll() for p in procs]
+            _drain_forktrack_episodes()
             if all(rc is not None for rc in rcs):
+                _drain_forktrack_episodes()
                 failed = [(i, rc) for i, rc in enumerate(rcs) if rc != 0]
                 if failed:
                     raise RuntimeError(
@@ -946,7 +990,7 @@ def run_multi_gpu_forktrack(args: argparse.Namespace, gpu_list: list[str], suite
             bad = [(i, rc) for i, rc in enumerate(rcs) if rc is not None and rc != 0]
             if bad:
                 raise RuntimeError(f"Shard worker exited early with error {bad}; inspect {args.save_path}/worker_gpu*.log")
-            time.sleep(10.0)
+            time.sleep(1.0)
 
         for s in suites:
             suite_out = (args.save_path / s).resolve() if args.suite == "all" else args.save_path.resolve()
