@@ -957,7 +957,6 @@ def summarize_results(args: argparse.Namespace, total_expected: int, elapsed_s: 
     has_ref = any(r.get("ref_step") is not None for r in rows)
     tr_revised = sum(int(r["following_step"]) for r in rows) / max(1, sum(int(r["revised_step"]) for r in rows))
     tr_unrev = sum(int(r["following_step"]) for r in rows) / max(1, sum(int(r["total_step"]) for r in rows))
-    macro_tr = sum(float(r["following_rate"]) for r in rows) / n
 
     statuses: dict[str, int] = {}
     for r in rows:
@@ -979,7 +978,6 @@ def summarize_results(args: argparse.Namespace, total_expected: int, elapsed_s: 
         "TR_pct": round((tr_revised if has_ref else tr_unrev) * 100.0, 2),
         "TR_has_reference_steps": has_ref,
         "TR_unrevised_pct": round(tr_unrev * 100.0, 2),
-        "macro_TR_pct": round(macro_tr * 100.0, 2),
         "CR_pct": round(cr * 100.0, 2),
         "status_breakdown": statuses,
         "builtin_fixes": [
@@ -1341,7 +1339,7 @@ def run_parallel_evt_workers(args: argparse.Namespace) -> None:
         print(
             f"[TrackWAM-v1 EVT-Bench DONE] {summary['task']} ({summary['episodes_evaluated']} eps, mode={summary['mode']}): "
             f"SR={summary['SR_pct']:.2f}% ({summary['success_count']}/{summary['episodes_evaluated']}) | "
-            f"TR={summary['TR_pct']:.2f}% (macro={summary['macro_TR_pct']:.2f}%) | "
+            f"TR={summary['TR_pct']:.2f}% | "
             f"CR={summary['CR_pct']:.2f}% ({summary['collision_count']}/{summary['episodes_evaluated']}) | "
             f"statuses={summary['status_breakdown']} | saved to {args.save_path}",
             flush=True,
@@ -1419,7 +1417,7 @@ def main() -> None:
         f"[TrackWAM-v1 EVT-Bench DONE] {summary['task']} split {summary['split_id']}/{summary['split_num']} "
         f"({summary['episodes_evaluated']} eps, mode={summary['mode']}): "
         f"SR={summary['SR_pct']:.2f}% ({summary['success_count']}/{summary['episodes_evaluated']}) | "
-        f"TR={summary['TR_pct']:.2f}% (macro={summary['macro_TR_pct']:.2f}%) | "
+        f"TR={summary['TR_pct']:.2f}% | "
         f"CR={summary['CR_pct']:.2f}% ({summary['collision_count']}/{summary['episodes_evaluated']}) | "
         f"statuses={summary['status_breakdown']} | saved to {args.save_path}",
         flush=True,
