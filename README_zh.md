@@ -216,58 +216,20 @@ out1 = session.step(
 
 ### 5. EVT-Bench（Habitat）闭环仿真评测
 
-先按照 **[TrackVLA / EVT-Bench](https://github.com/wsakobe/TrackVLA)** 官方说明准备 Habitat 仿真环境与数据集资产（`STT` / `DT` / `AT`、MP3D + HM3D 场景及行人资产），随后即可直接运行 `benchmark/eval_evt_bench.py`。
-
-**方式 A — 双环境 HTTP 模式（推荐：当 Habitat 运行于 Python 3.9、TrackWAM 运行于 Python 3.10+ 独立环境时）：**
+按照 **[TrackVLA / EVT-Bench](https://github.com/wsakobe/TrackVLA)** 官方说明准备好 Habitat 环境与数据集（`STT` / `DT` / `AT`、MP3D + HM3D 场景及行人资产）后，直接运行 `benchmark/eval_evt_bench.py`：
 
 ```bash
-# 终端 1（trackwam 环境）：启动支持动态微批推理的 TrackWAM-v1 策略服务
-python serve_policy.py --host 127.0.0.1 --port 8765 --mode rgb
-
-# 终端 2（evt_bench / habitat 环境）：运行全量 1,405 集 STT 闭环评测（或改为 --mode uwb）
-python benchmark/eval_evt_bench.py \
-  --evt-root /path/to/TrackVLA \
-  --policy-url http://127.0.0.1:8765 \
-  --task stt \
-  --mode rgb \
-  --save-path outputs/evt_stt_rgb
-
-# 多进程并发加速全量 1,405 集评测（共用同一个 serve_policy.py；默认均匀分配余数，0 样本丢失）
-for sid in $(seq 0 9); do
-  python benchmark/eval_evt_bench.py \
-    --evt-root /path/to/TrackVLA \
-    --policy-url http://127.0.0.1:8765 \
-    --task stt --split-num 10 --split-id "$sid" \
-    --mode rgb --save-path "outputs/evt_stt_rgb/shard_${sid}" &
-done
-wait
-```
-
-**方式 B — 单环境直接推理模式（默认纯视觉 `RGB-only`，同时支持可选 `RGB + UWB` 与单分片评测）：**
-
-```bash
-# 运行完整 STT 验证集（1,405 集，默认纯视觉 --mode rgb；国内可加 --source modelscope）
-python benchmark/eval_evt_bench.py \
-  --evt-root /path/to/TrackVLA \
-  --task stt \
-  --mode rgb \
-  --save-path outputs/evt_stt_rgb
+# 运行完整 STT 验证集（1,405 集，默认纯视觉 --mode rgb；-j 8 启动 8 进程并发加速）
+python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt -j 8
 
 # 可选 UWB 模态（1,405 集，RGB + 仿真极坐标 UWB）
-python benchmark/eval_evt_bench.py \
-  --evt-root /path/to/TrackVLA \
-  --task stt \
-  --mode uwb \
-  --save-path outputs/evt_stt_uwb
+python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt --mode uwb -j 8
 
-# 评测单个分片（如 30 分片的第 0 分片 -> 默认含余数 47 集；如需复现上游 TrackVLA 整除截断的 46 集可加 --drop-remainder-splits）
-python benchmark/eval_evt_bench.py \
-  --evt-root /path/to/TrackVLA \
-  --task stt \
-  --split-num 30 --split-id 0 \
-  --mode rgb \
-  --save-path outputs/evt_stt_shard0_rgb
+# 快速评测单个分片（如 30 分片的第 0 分片 -> 47 集）
+python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt --split-num 30 --split-id 0
 ```
+
+> *提示*：多卡机器可加 `--gpus 0,1,2,3` 将并发进程自动均摊到多张 GPU；国内可加 `--source modelscope`。若 Habitat 运行在未安装 PyTorch 的独立 conda 环境中，可先启动 `python serve_policy.py --port 8765`，再传 `--policy-url http://127.0.0.1:8765`。
 
 **公开基线 `TrackWAM-v1`（`zgong313/TrackWAM-v1-baseline`）在 EVT-Bench STT 上的参考指标** *（由 `benchmark/eval_evt_bench.py` 测得；论文表 2 汇报的为完整版 32 帧 `TrackWAM` 模型）*：
 
@@ -278,63 +240,31 @@ python benchmark/eval_evt_bench.py \
 | **EVT-Bench STT 第 0 分片（`--split-num 30 --split-id 0`，`47` 集）** | `rgb`（纯视觉） | **89.36** | **88.49** | **4.26** |
 | **EVT-Bench STT 第 0 分片（`--split-num 30 --split-id 0`，`47` 集）** | `uwb`（RGB + UWB） | **100.00** | **93.04** | **0.00** |
 
-> **内置 EVT-Bench 仿真对齐与修复（默认自动生效，无需手动修改上游 `TrackVLA` 源码）**：
-> 1. **Habitat SE(2) 单子步积分补偿与真实仿真时钟**：自动调用 `decode_habitat_action()`（补偿 `RearrangeSim-v2` + `BaseVelNonCylinderAction` 在每个 `0.048 s` 仿真步仅积分单个 `0.025 s` 子步带来的 `1.92x` 速度衰减，约 `20.83 Hz`）并使用 `sim.get_world_time()` 采样因果历史窗口（区别于为 Unitree Go2 真机限幅设计的 `decode_velocity_command()`）。
-> 2. **MP3D 语义 `.ply` 网格旋转修复**：自动对 MP3D 场景加载 `benchmark/assets/mp3d_semantic_ply_v1.scene_dataset_config.json`（`semantic_up=[0,1,0], semantic_front=[0,0,-1]`），消除 Habitat-Sim 对 MP3D 语义天花板网格的二次重力轴旋转遮挡（避免首帧 `[0,0,0,0]` 空框与中途误判跟丢）。
-> 3. **跨 Episode 行人骨骼/语义 ID 重绑定与相机对齐**：每次 `sim.reset()` 后自动更新当前 episode 的行人 URDF、SMPL-X 动作控制器与 `semantic_id`，统一对齐 `384x384`（`90°` 视场角）方形相机传感器，并在检测到标准 Habitat `hab_spot_arm` 机械臂视觉网格遮挡镜头时自动生成无机械臂视觉遮挡的运行时 URDF（不修改原资产目录）。
-
+> **内置 EVT-Bench 仿真对齐与修复** *（默认自动生效，无需修改上游 `TrackVLA` 源码）*：
+> 1. **Habitat SE(2) 单子步积分补偿与真实仿真时钟**：自动调用 `decode_habitat_action()`（补偿 `0.048 s` 仿真步仅积分单个 `0.025 s` 子步带来的 `1.92x` 速度衰减，约 `20.83 Hz`）并使用 `sim.get_world_time()` 采样因果历史窗口。
+> 2. **MP3D 语义 `.ply` 网格旋转修复**：自动对 MP3D 场景加载 `benchmark/assets/mp3d_semantic_ply_v1.scene_dataset_config.json`（`semantic_up=[0,1,0], semantic_front=[0,0,-1]`），消除语义天花板网格二次重力旋转遮挡。
+> 3. **跨 Episode 行人重绑定与 `384x384` 相机对齐**：每次 `sim.reset()` 后自动更新行人 URDF、SMPL-X 控制器与 `semantic_id`，统一对齐 `384x384`（`90°` 视场角）传感器，并自动消除标准 `hab_spot_arm` 机械臂视觉遮挡。
 
 ### 6. ForkTrack-Bench（Isaac Sim 4.5）闭环仿真评测
 
-`benchmark/eval_forktrack_bench.py` 提供 **`STT`**、**`DT`** 与 **`BFT`**（每项 `300` 集）在 NVIDIA Isaac Sim 4.5（按 **[SAGE-3D](https://github.com/Galery23/SAGE-3D)** 官方说明配置）下的 `20 Hz` 官方闭环评测，同时支持宿主机 **Docker 模式**（通过 `--isaac-docker-image` 指定 Isaac Sim 4.5 容器镜像）与容器内 **Native 模式**（已在 Isaac Sim 4.5 容器内时直接运行）。
+`benchmark/eval_forktrack_bench.py` 提供 **`STT`**、**`DT`** 与 **`BFT`**（每项 `300` 集）在 NVIDIA Isaac Sim 4.5（按 **[SAGE-3D](https://github.com/Galery23/SAGE-3D)** 官方说明配置）下的 `20 Hz` 官方闭环评测，同时支持宿主机 **Docker 模式**与容器内 **Native 模式**：
 
 ```bash
-# 运行 STT、DT 或 BFT 闭环评测（或传 --suite all）；默认自动以确定性 --noise-mode zero 启动 serve_policy.py
-# （国内可加 --source modelscope，或通过 --policy-url http://127.0.0.1:8765 复用已启动的策略服务）
+# 单卡评测（--suite 可选: stt | dt | bft | all）
 python benchmark/eval_forktrack_bench.py \
   --suite stt \
-  --forktrack-dir ./data/ForkTrack-Bench \
   --sage3d-dir /path/to/SAGE-3D_Official \
-  --assets-dir /path/to/sage3d_assets \
-  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
-  --sim-gpu-id 0 \
-  --save-path outputs/forktrack_stt
+  --assets-dir /path/to/sage3d_assets
 
-# 运行多行人干扰跟踪（DT，300 集）与反事实分叉未来跟踪（BFT，300 集）
+# 多卡并发评测（自动按 GPU 分片并行并合并生成总 summary.json）
 python benchmark/eval_forktrack_bench.py \
-  --suite dt \
-  --forktrack-dir ./data/ForkTrack-Bench \
+  --suite all \
+  --gpus 0,1,2,3 \
   --sage3d-dir /path/to/SAGE-3D_Official \
-  --assets-dir /path/to/sage3d_assets \
-  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
-  --sim-gpu-id 0 \
-  --save-path outputs/forktrack_dt
-
-python benchmark/eval_forktrack_bench.py \
-  --suite bft \
-  --forktrack-dir ./data/ForkTrack-Bench \
-  --sage3d-dir /path/to/SAGE-3D_Official \
-  --assets-dir /path/to/sage3d_assets \
-  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
-  --sim-gpu-id 0 \
-  --save-path outputs/forktrack_bft
-
-# 多卡并发分片评测（如 4 卡并行；加 --save-video 可自动编码 1280x544 第一+第三双视角 MP4）
-# 默认将除不尽的余数均匀分配至前若干分片（0 丢集），且对 BFT 按 group_id 整组分片并自动运行
-# benchmark/forktrack/verify_shared_prefix.py 审计分叉前共享轨迹与动作的一致性。
-for sid in 0 1 2 3; do
-  python benchmark/eval_forktrack_bench.py \
-    --suite bft --split-num 4 --split-id "$sid" \
-    --forktrack-dir ./data/ForkTrack-Bench \
-    --sage3d-dir /path/to/SAGE-3D_Official \
-    --assets-dir /path/to/sage3d_assets \
-  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
-    --sim-gpu-id "$sid" --model-gpu-id "$sid" \
-    --save-path outputs/forktrack_bft &
-done
-wait
-python benchmark/eval_forktrack_bench.py --suite bft --save-path outputs/forktrack_bft --summarize-only
+  --assets-dir /path/to/sage3d_assets
 ```
+
+> *提示*：默认自动读取 `./data/ForkTrack-Bench`（不存在时自动从 Hugging Face 下载，也可通过 `--forktrack-dir` 指定）。可通过 `--isaac-docker-image <镜像名>` 指定自定义 Isaac Sim 4.5 镜像，或加 `--save-video` 导出 `1280x544` 双视角 MP4；`BFT` 会自动按 `group_id` 整组分片并调用 `benchmark/forktrack/verify_shared_prefix.py` 校验分叉前共享前缀一致性。
 
 ---
 

@@ -216,59 +216,20 @@ out1 = session.step(
 
 ### 5. Closed-Loop Evaluation on EVT-Bench (Habitat)
 
-Set up the **EVT-Bench** environment and datasets (`STT` / `DT` / `AT`, MP3D + HM3D scenes, and humanoid assets) following **[TrackVLA / EVT-Bench](https://github.com/wsakobe/TrackVLA)**, then run `benchmark/eval_evt_bench.py`.
-
-**Option A — Two-environment HTTP mode (recommended when Habitat runs in Python 3.9 and TrackWAM runs in Python 3.10+):**
+Set up the **EVT-Bench** environment and datasets (`STT` / `DT` / `AT`, MP3D + HM3D scenes, and humanoid assets) following **[TrackVLA / EVT-Bench](https://github.com/wsakobe/TrackVLA)**, then run `benchmark/eval_evt_bench.py`:
 
 ```bash
-# Terminal 1 (trackwam env): start the dynamically micro-batched TrackWAM-v1 policy server
-python serve_policy.py --host 127.0.0.1 --port 8765 --mode rgb
-
-# Terminal 2 (evt_bench / habitat env): full 1,405-episode STT evaluation (or --mode uwb)
-python benchmark/eval_evt_bench.py \
-  --evt-root /path/to/TrackVLA \
-  --policy-url http://127.0.0.1:8765 \
-  --task stt \
-  --mode rgb \
-  --save-path outputs/evt_stt_rgb
-
-# Multi-worker parallel full 1,405-episode evaluation against one serve_policy.py instance
-# (remainder episodes are distributed evenly across shards by default so 0 episodes are dropped)
-for sid in $(seq 0 9); do
-  python benchmark/eval_evt_bench.py \
-    --evt-root /path/to/TrackVLA \
-    --policy-url http://127.0.0.1:8765 \
-    --task stt --split-num 10 --split-id "$sid" \
-    --mode rgb --save-path "outputs/evt_stt_rgb/shard_${sid}" &
-done
-wait
-```
-
-**Option B — Single-environment direct PyTorch mode (vision-only primary, optional UWB & single-shard runs):**
-
-```bash
-# Full STT validation split (1,405 episodes, vision-only default: --mode rgb; add --source modelscope in Mainland China)
-python benchmark/eval_evt_bench.py \
-  --evt-root /path/to/TrackVLA \
-  --task stt \
-  --mode rgb \
-  --save-path outputs/evt_stt_rgb
+# Full STT validation split (1,405 episodes, vision-only default; -j 8 runs 8 parallel workers)
+python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt -j 8
 
 # Optional UWB modality (1,405 episodes, RGB + simulated polar UWB)
-python benchmark/eval_evt_bench.py \
-  --evt-root /path/to/TrackVLA \
-  --task stt \
-  --mode uwb \
-  --save-path outputs/evt_stt_uwb
+python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt --mode uwb -j 8
 
-# Single shard test (e.g., shard 0 of 30 -> 47 eps; add --drop-remainder-splits for upstream TrackVLA's 46-ep truncation)
-python benchmark/eval_evt_bench.py \
-  --evt-root /path/to/TrackVLA \
-  --task stt \
-  --split-num 30 --split-id 0 \
-  --mode rgb \
-  --save-path outputs/evt_stt_shard0_rgb
+# Single shard check (e.g., shard 0 of 30 -> 47 episodes)
+python benchmark/eval_evt_bench.py --evt-root /path/to/TrackVLA --task stt --split-num 30 --split-id 0
 ```
+
+> *Tip*: Add `--gpus 0,1,2,3` to distribute parallel workers across multiple GPUs, or `--source modelscope` in Mainland China. If Habitat runs in a separate conda environment without PyTorch, start `python serve_policy.py --port 8765` first and pass `--policy-url http://127.0.0.1:8765`.
 
 **Reference `TrackWAM-v1` (`zgong313/TrackWAM-v1-baseline`) results on EVT-Bench STT** *(via `benchmark/eval_evt_bench.py`; Paper Table 2 reports the full 32-frame `TrackWAM` model)*:
 
@@ -279,63 +240,31 @@ python benchmark/eval_evt_bench.py \
 | **EVT-Bench STT Shard 0 (`--split-num 30 --split-id 0`, `47` eps)** | `rgb` (RGB-only) | **89.36** | **88.49** | **4.26** |
 | **EVT-Bench STT Shard 0 (`--split-num 30 --split-id 0`, `47` eps)** | `uwb` (RGB + UWB) | **100.00** | **93.04** | **0.00** |
 
-> **Built-in EVT-Bench runtime alignments**: `benchmark/eval_evt_bench.py` automatically applies all required Habitat simulation alignments out of the box—no manual edits to upstream `TrackVLA` are needed:
-> 1. **Habitat SE(2) single-substep velocity scaling & world clock**: Uses `decode_habitat_action()` (`action_dt / 0.025 = 1.92x` compensation for `RearrangeSim-v2` + `BaseVelNonCylinderAction` single-substep integration at `world_dt = 0.048 s`, ~20.83 Hz) and `sim.get_world_time()` for causal history sampling (unlike `decode_velocity_command()`, which is clamped for real-robot Unitree Go2 control).
-> 2. **MP3D semantic `.ply` orientation fix**: Automatically applies `benchmark/assets/mp3d_semantic_ply_v1.scene_dataset_config.json` (`semantic_up=[0,1,0], semantic_front=[0,0,-1]`) on MP3D episodes so Habitat-Sim does not double-rotate semantic ceiling meshes across the camera (eliminating false zero-bbox initializations and mid-episode semantic drops).
-> 3. **Per-episode avatar, skeleton & camera alignment**: Re-binds each episode's humanoid URDF, SMPL-X controller, and `semantic_id` after `sim.reset()`, enforces square `384x384` (`90°` FOV) Spot jaw sensors, and non-destructively strips arm visual meshes if standard Habitat `hab_spot_arm` assets are installed.
-
+> **Built-in EVT-Bench runtime alignments** *(applied automatically without modifying upstream `TrackVLA`)*:
+> 1. **Habitat SE(2) single-substep velocity scaling & world clock**: Uses `decode_habitat_action()` (`action_dt / 0.025 = 1.92x` compensation at `world_dt = 0.048 s`, ~20.83 Hz) and `sim.get_world_time()` for causal history sampling.
+> 2. **MP3D semantic `.ply` orientation fix**: Applies `benchmark/assets/mp3d_semantic_ply_v1.scene_dataset_config.json` (`semantic_up=[0,1,0], semantic_front=[0,0,-1]`) on MP3D scenes to prevent ceiling semantic mesh double-rotation.
+> 3. **Per-episode avatar reset & `384x384` camera alignment**: Re-binds each episode's humanoid URDF, SMPL-X controller, and `semantic_id` after `sim.reset()`, enforces square `384x384` (`90°` FOV) sensors, and strips arm visual occlusion if standard Habitat `hab_spot_arm` assets are used.
 
 ### 6. Closed-Loop Evaluation on ForkTrack-Bench (Isaac Sim 4.5)
 
-`benchmark/eval_forktrack_bench.py` runs official 20 Hz closed-loop rollouts across **`STT`**, **`DT`**, and **`BFT`** (`300` episodes per suite) in NVIDIA Isaac Sim 4.5 (set up following **[SAGE-3D](https://github.com/Galery23/SAGE-3D)**). It supports both **Docker-host mode** (`--isaac-docker-image`, when `/isaac-sim` is not installed on the host) and **native container mode** (when executed directly inside an Isaac Sim 4.5 container).
+`benchmark/eval_forktrack_bench.py` runs official 20 Hz closed-loop rollouts across **`STT`**, **`DT`**, and **`BFT`** (`300` episodes per suite) in NVIDIA Isaac Sim 4.5 (set up following **[SAGE-3D](https://github.com/Galery23/SAGE-3D)**), supporting both **Docker-host mode** and **native container mode**:
 
 ```bash
-# Evaluate STT, DT, or BFT (or --suite all); auto-launches serve_policy.py in deterministic --noise-mode zero
-# (Pass --source modelscope in Mainland China, or --policy-url http://127.0.0.1:8765 to reuse an existing server)
+# Single-GPU evaluation (--suite: stt | dt | bft | all)
 python benchmark/eval_forktrack_bench.py \
   --suite stt \
-  --forktrack-dir ./data/ForkTrack-Bench \
   --sage3d-dir /path/to/SAGE-3D_Official \
-  --assets-dir /path/to/sage3d_assets \
-  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
-  --sim-gpu-id 0 \
-  --save-path outputs/forktrack_stt
+  --assets-dir /path/to/sage3d_assets
 
-# Evaluate Distracted Tracking (DT, 300 episodes) and Branched Future Tracking (BFT, 300 episodes)
+# Multi-GPU parallel evaluation (automatically shards across GPUs and merges summary.json)
 python benchmark/eval_forktrack_bench.py \
-  --suite dt \
-  --forktrack-dir ./data/ForkTrack-Bench \
+  --suite all \
+  --gpus 0,1,2,3 \
   --sage3d-dir /path/to/SAGE-3D_Official \
-  --assets-dir /path/to/sage3d_assets \
-  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
-  --sim-gpu-id 0 \
-  --save-path outputs/forktrack_dt
-
-python benchmark/eval_forktrack_bench.py \
-  --suite bft \
-  --forktrack-dir ./data/ForkTrack-Bench \
-  --sage3d-dir /path/to/SAGE-3D_Official \
-  --assets-dir /path/to/sage3d_assets \
-  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
-  --sim-gpu-id 0 \
-  --save-path outputs/forktrack_bft
-
-# Multi-GPU parallel sharding (e.g. 4 shards across GPUs 0..3; add --save-video to encode 1280x544 dual-view MP4s)
-# Remainder episodes/groups are distributed evenly by default (0 dropped episodes), and BFT keeps every
-# branching cohort (group_id: branch0 -> branch1 -> branch2) on the same shard for shared-prefix verification.
-for sid in 0 1 2 3; do
-  python benchmark/eval_forktrack_bench.py \
-    --suite bft --split-num 4 --split-id "$sid" \
-    --forktrack-dir ./data/ForkTrack-Bench \
-    --sage3d-dir /path/to/SAGE-3D_Official \
-    --assets-dir /path/to/sage3d_assets \
-  --isaac-docker-image nvcr.io/nvidia/isaac-sim:4.5.0 \
-    --sim-gpu-id "$sid" --model-gpu-id "$sid" \
-    --save-path outputs/forktrack_bft &
-done
-wait
-python benchmark/eval_forktrack_bench.py --suite bft --save-path outputs/forktrack_bft --summarize-only
+  --assets-dir /path/to/sage3d_assets
 ```
+
+> *Tip*: Uses `./data/ForkTrack-Bench` automatically (or downloads from Hugging Face if absent; override with `--forktrack-dir`). Pass `--isaac-docker-image <image>` to specify a custom Isaac Sim 4.5 container image, or `--save-video` to encode `1280x544` dual-view MP4s. For `BFT`, branching cohorts (`group_id`) stay on the same shard and are audited via `benchmark/forktrack/verify_shared_prefix.py`.
 
 ---
 

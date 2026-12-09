@@ -177,6 +177,9 @@ def wait_episode_with_watchdog(
 def resolve_suite_dataset_dir(forktrack_dir: Path | None, suite: str) -> Path:
     """Resolve `benchmark/<suite>` directory (or direct suite folder containing `manifest.json`)."""
     if forktrack_dir is None:
+        local_default = Path("data/ForkTrack-Bench")
+        if (local_default / "benchmark" / suite / "manifest.json").is_file():
+            return (local_default / "benchmark" / suite).resolve()
         root = download_forktrack_bench(suites=[suite])
         return root / "benchmark" / suite
 
@@ -812,8 +815,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--save-path",
         type=Path,
-        required=True,
-        help="Output directory for episode results, rollout logs, and summary.json.",
+        default=None,
+        help="Output directory for episode results, rollout logs, and summary.json (default: outputs/forktrack_<suite>).",
+    )
+    parser.add_argument(
+        "--gpus",
+        type=str,
+        default=None,
+        help="Optional comma-separated GPU IDs for single-command multi-GPU parallel sharding (e.g. '0,1,2,3').",
     )
     parser.add_argument(
         "--policy-url",
@@ -861,8 +870,98 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def run_multi_gpu_forktrack(args: argparse.Namespace, gpu_list: list[str], suites: tuple[str, ...]) -> None:
+    """Fan out one shard worker per GPU in `gpu_list` and merge suite summaries automatically."""
+    num_shards = len(gpu_list)
+    print(
+        f"[ForkTrack-Bench] Launching {num_shards}-GPU parallel evaluation on GPUs={gpu_list} for suites={suites}",
+        flush=True,
+    )
+    args.save_path.mkdir(parents=True, exist_ok=True)
+    procs: list[subprocess.Popen] = []
+    try:
+        for sid, gpu_id in enumerate(gpu_list):
+            cmd = [
+                sys.executable,
+                "-u",
+                str(Path(__file__).resolve()),
+                "--suite",
+                args.suite,
+                "--sage3d-dir",
+                str(args.sage3d_dir),
+                "--assets-dir",
+                str(args.flux_dir),
+                "--save-path",
+                str(args.save_path),
+                "--backend",
+                args.backend,
+                "--isaac-docker-image",
+                args.isaac_docker_image,
+                "--split-num",
+                str(num_shards),
+                "--split-id",
+                str(sid),
+                "--sim-gpu-id",
+                gpu_id,
+                "--model-gpu-id",
+                gpu_id,
+                "--source",
+                args.source,
+                "--episode-timeout",
+                str(args.episode_timeout),
+                "--method-name",
+                args.method_name,
+            ]
+            if args.forktrack_dir is not None:
+                cmd.extend(["--forktrack-dir", str(args.forktrack_dir)])
+            if args.policy_url is not None:
+                cmd.extend(["--policy-url", args.policy_url])
+            if args.checkpoint is not None:
+                cmd.extend(["--checkpoint", str(args.checkpoint)])
+            if args.dinov2_weights is not None:
+                cmd.extend(["--dinov2-weights", str(args.dinov2_weights)])
+            if args.drop_remainder_splits:
+                cmd.append("--drop-remainder-splits")
+            if args.max_episodes > 0:
+                cmd.extend(["--max-episodes", str(args.max_episodes)])
+            if args.episode_ids:
+                cmd.extend(["--episode-ids", *args.episode_ids])
+            if args.save_video:
+                cmd.append("--save-video")
+            if args.overwrite:
+                cmd.append("--overwrite")
+
+            log_file = (args.save_path.resolve() / f"worker_gpu{gpu_id}_s{sid}.log").open("a", encoding="utf-8")
+            procs.append(subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True))
+
+        while True:
+            rcs = [p.poll() for p in procs]
+            if all(rc is not None for rc in rcs):
+                failed = [(i, rc) for i, rc in enumerate(rcs) if rc != 0]
+                if failed:
+                    raise RuntimeError(
+                        f"Multi-GPU shard worker(s) failed: {failed}. Inspect {args.save_path}/worker_gpu*.log"
+                    )
+                break
+            bad = [(i, rc) for i, rc in enumerate(rcs) if rc is not None and rc != 0]
+            if bad:
+                raise RuntimeError(f"Shard worker exited early with error {bad}; inspect {args.save_path}/worker_gpu*.log")
+            time.sleep(10.0)
+
+        for s in suites:
+            suite_out = (args.save_path / s).resolve() if args.suite == "all" else args.save_path.resolve()
+            summary = summarize_suite_results(s, suite_out / "results")
+            save_json(suite_out / "summary.json", summary)
+            print(f"[ForkTrack-Bench DONE] {s.upper()} Summary: {json.dumps(summary)}", flush=True)
+    finally:
+        for p in procs:
+            stop_process_group(p)
+
+
 def main() -> None:
     args = build_arg_parser().parse_args()
+    if args.save_path is None:
+        args.save_path = Path("outputs/forktrack") if args.suite == "all" else Path(f"outputs/forktrack_{args.suite}")
     suites = ("stt", "dt", "bft") if args.suite == "all" else (args.suite,)
 
     if args.summarize_only:
@@ -874,6 +973,14 @@ def main() -> None:
             all_summaries[s] = summary
             print(json.dumps(summary, indent=2), flush=True)
         return
+
+    if args.gpus:
+        gpu_list = [g.strip() for g in args.gpus.split(",") if g.strip()]
+        if len(gpu_list) > 1 and args.split_num == 1:
+            run_multi_gpu_forktrack(args, gpu_list, suites)
+            return
+        if len(gpu_list) == 1:
+            args.sim_gpu_id = gpu_list[0]
 
     sage3d_dir = args.sage3d_dir.expanduser().resolve()
     flux_dir = args.flux_dir.expanduser().resolve()

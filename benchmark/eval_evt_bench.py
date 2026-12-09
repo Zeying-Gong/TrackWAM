@@ -32,12 +32,15 @@ import math
 import os
 from pathlib import Path
 import random
+import signal
+import socket
 import subprocess
 import sys
 import time
 from typing import Any
 import http.client
 import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 
 os.environ.setdefault("HABITAT_SIM_LOG", "quiet")
@@ -951,6 +954,19 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--sim-gpu-id", type=int, default=0, help="Habitat-Sim EGL GPU device ID (default: 0).")
     parser.add_argument(
+        "-j",
+        "--num-workers",
+        type=int,
+        default=1,
+        help="Number of parallel Habitat shard workers sharing one micro-batched policy server (default: 1).",
+    )
+    parser.add_argument(
+        "--gpus",
+        type=str,
+        default=None,
+        help="Optional comma-separated GPU IDs across which parallel workers are distributed (e.g. '0,1,2,3').",
+    )
+    parser.add_argument(
         "--chunk-size",
         type=int,
         default=8,
@@ -965,8 +981,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--save-path",
         type=Path,
-        required=True,
-        help="Output directory for per-episode EVT-Bench JSONs, episodes.jsonl, and summary.json.",
+        default=None,
+        help="Output directory for per-episode JSONs, episodes.jsonl, and summary.json (default: outputs/evt_<task>_<mode>).",
     )
     parser.add_argument(
         "--_worker-range",
@@ -984,12 +1000,200 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _stop_proc_group(proc: subprocess.Popen | None) -> None:
+    if proc is not None and proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=15)
+        except Exception:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+
+
+def run_parallel_evt_workers(args: argparse.Namespace) -> None:
+    t0 = time.time()
+    save_path = args.save_path.resolve()
+    raw_gpus = args.gpus if args.gpus is not None else os.environ.get("CUDA_VISIBLE_DEVICES", "")
+    gpu_list = [g.strip() for g in raw_gpus.split(",") if g.strip() and g.strip() not in ("all", "void", "-1")]
+    if not gpu_list:
+        gpu_list = [str(args.sim_gpu_id)]
+
+    srv_proc: subprocess.Popen | None = None
+    workers: list[subprocess.Popen] = []
+    policy_url = args.policy_url
+    try:
+        if policy_url is None:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = int(sock.getsockname()[1])
+            policy_url = f"http://127.0.0.1:{port}"
+            srv_cmd = [
+                sys.executable,
+                "-u",
+                str(REPO_ROOT / "serve_policy.py"),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+                "--mode",
+                args.mode,
+                "--noise-mode",
+                args.noise_mode,
+                "--source",
+                args.source,
+            ]
+            if args.checkpoint is not None:
+                srv_cmd.extend(["--checkpoint", str(args.checkpoint.expanduser().resolve())])
+            if args.dinov2_weights is not None:
+                srv_cmd.extend(["--dinov2-weights", str(args.dinov2_weights.expanduser().resolve())])
+            if args.device is not None:
+                srv_cmd.extend(["--device", args.device])
+
+            srv_env = os.environ.copy()
+            srv_env["CUDA_VISIBLE_DEVICES"] = gpu_list[0]
+            srv_log_file = (save_path / "policy_server.log").open("a", encoding="utf-8")
+            srv_proc = subprocess.Popen(
+                srv_cmd,
+                cwd=str(REPO_ROOT),
+                env=srv_env,
+                stdout=srv_log_file,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            deadline = time.monotonic() + 300.0
+            while True:
+                if srv_proc.poll() is not None:
+                    raise RuntimeError(f"serve_policy.py exited early (rc={srv_proc.returncode}); check {save_path / 'policy_server.log'}")
+                try:
+                    with urllib.request.urlopen(f"{policy_url}/health", timeout=3.0) as resp:
+                        if resp.status == 200:
+                            break
+                except Exception:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for serve_policy.py at {policy_url}/health")
+                    time.sleep(1.0)
+
+        num_w = int(args.num_workers)
+        print(
+            f"[TrackWAM-v1 EVT-Bench] Launching {num_w} parallel workers across GPUs={gpu_list} "
+            f"(task={args.task.upper()}, mode={args.mode}, server={policy_url})",
+            flush=True,
+        )
+        shards_root = save_path / "shards"
+        shards_root.mkdir(parents=True, exist_ok=True)
+        for sid in range(num_w):
+            shard_dir = shards_root / f"shard_{sid}"
+            shard_dir.mkdir(parents=True, exist_ok=True)
+            w_cmd = [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--evt-root",
+                str(args.evt_root.expanduser().resolve()),
+                "--task",
+                args.task,
+                "--split-num",
+                str(num_w),
+                "--split-id",
+                str(sid),
+                "--mode",
+                args.mode,
+                "--policy-url",
+                policy_url,
+                "--sim-gpu-id",
+                "0",
+                "--chunk-size",
+                str(args.chunk_size),
+                "--save-path",
+                str(shard_dir),
+            ]
+            if args.exp_config is not None:
+                w_cmd.extend(["--exp-config", args.exp_config])
+            if args.drop_remainder_splits:
+                w_cmd.append("--drop-remainder-splits")
+            if args.max_episodes is not None:
+                w_cmd.extend(["--max-episodes", str(args.max_episodes)])
+            if args.ref_step_dir is not None:
+                w_cmd.extend(["--ref-step-dir", str(args.ref_step_dir.expanduser().resolve())])
+            if args.opts:
+                w_cmd.extend(args.opts)
+
+            w_env = os.environ.copy()
+            w_env["CUDA_VISIBLE_DEVICES"] = gpu_list[sid % len(gpu_list)]
+            w_log = (shard_dir / "worker.log").open("a", encoding="utf-8")
+            workers.append(
+                subprocess.Popen(
+                    w_cmd,
+                    env=w_env,
+                    stdout=w_log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            )
+
+        while True:
+            rcs = [p.poll() for p in workers]
+            done_eps = sum(len(count_unique_episodes(shards_root / f"shard_{i}/episodes.jsonl")) for i in range(num_w))
+            if all(rc is not None for rc in rcs):
+                failed = [(i, rc) for i, rc in enumerate(rcs) if rc != 0]
+                if failed:
+                    raise RuntimeError(
+                        f"Parallel shard worker(s) failed: {failed}. Inspect {shards_root}/shard_*/worker.log"
+                    )
+                break
+            bad = [(i, rc) for i, rc in enumerate(rcs) if rc is not None and rc != 0]
+            if bad:
+                raise RuntimeError(f"Shard worker exited with error {bad}; inspect {shards_root}/shard_*/worker.log")
+            print(f"  [parallel progress] {done_eps} episodes completed ({time.time() - t0:.0f}s elapsed)", flush=True)
+            time.sleep(10.0)
+
+        merged_jsonl = save_path / "episodes.jsonl"
+        seen: set[str] = set()
+        merged_lines: list[str] = []
+        for sid in range(num_w):
+            part = shards_root / f"shard_{sid}/episodes.jsonl"
+            if not part.is_file():
+                continue
+            for line in part.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                key = f"{rec['scene_key']}/{rec['episode_id']}"
+                if key not in seen:
+                    seen.add(key)
+                    merged_lines.append(json.dumps(rec, allow_nan=False))
+        merged_jsonl.write_text("\n".join(merged_lines) + "\n", encoding="utf-8")
+
+        args.policy_url = policy_url
+        summary = summarize_results(args, len(merged_lines), time.time() - t0)
+        print(
+            f"[TrackWAM-v1 EVT-Bench DONE] {summary['task']} ({summary['episodes_evaluated']} eps, mode={summary['mode']}): "
+            f"SR={summary['SR_pct']:.2f}% ({summary['success_count']}/{summary['episodes_evaluated']}) | "
+            f"TR={summary['TR_pct']:.2f}% (macro={summary['macro_TR_pct']:.2f}%) | "
+            f"CR={summary['CR_pct']:.2f}% ({summary['collision_count']}/{summary['episodes_evaluated']}) | "
+            f"statuses={summary['status_breakdown']} | saved to {args.save_path}",
+            flush=True,
+        )
+    finally:
+        for p in workers:
+            _stop_proc_group(p)
+        _stop_proc_group(srv_proc)
+
+
 def main() -> None:
     args = parse_args()
+    if args.save_path is None:
+        args.save_path = Path(f"outputs/evt_{args.task}_{args.mode}")
     args.save_path.mkdir(parents=True, exist_ok=True)
 
     if args._worker_range is not None:
         run_worker_chunk(args, args._worker_range[0], args._worker_range[1])
+        return
+
+    if args.num_workers > 1 and args.split_num == 1:
+        run_parallel_evt_workers(args)
         return
 
     t0 = time.time()
