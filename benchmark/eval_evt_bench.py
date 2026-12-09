@@ -611,6 +611,8 @@ def run_worker_chunk(args: argparse.Namespace, start_idx: int, end_idx: int) -> 
         LightInfo(vector=[0.0, -2.0, -10.0, 0.0], color=[1.0, 1.0, 1.0], model=LightPositionModel.Global),
     ]
 
+    action_names = tuple(cfg.habitat.task.actions.keys())
+
     with habitat.TrackEnv(config=copy.deepcopy(cfg), dataset=sub_dataset) as env:
         sim = env.sim
         for _ in range(len(repaired_eps)):
@@ -672,7 +674,7 @@ def run_worker_chunk(args: argparse.Namespace, start_idx: int, end_idx: int) -> 
                     )
 
                 iter_step += 1
-                env.step({"action": EVT_ACTION_NAMES, "action_args": {"agent_1_base_vel": action}})
+                env.step({"action": action_names, "action_args": {"agent_1_base_vel": action}})
                 cur_rgb = sim.get_sensor_observations()["agent_1_articulated_agent_jaw_rgb"]
                 cur_det = env.task._get_observations(env.current_episode)["agent_1_main_humanoid_detector_sensor"]
 
@@ -1050,6 +1052,11 @@ def parse_args() -> argparse.Namespace:
         help="Optional EVT-Bench track_episode_step directory for reference-length TR normalization.",
     )
     parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Re-run episodes from scratch instead of resuming from existing episodes.jsonl.",
+    )
+    parser.add_argument(
         "--save-video",
         action="store_true",
         help="Encode per-episode rollout MP4 videos under <save_path>/videos/ using ffmpeg.",
@@ -1249,9 +1256,7 @@ def run_parallel_evt_workers(args: argparse.Namespace) -> None:
             merged_videos.mkdir(parents=True, exist_ok=True)
             for sid in range(num_w):
                 for mp4 in sorted((shards_root / f"shard_{sid}/videos").glob("*.mp4")):
-                    dst = merged_videos / mp4.name
-                    if not dst.exists():
-                        shutil.move(str(mp4), str(dst))
+                    shutil.move(str(mp4), str(merged_videos / mp4.name))
 
         args.policy_url = policy_url
         summary = summarize_results(args, len(merged_lines), time.time() - t0)
@@ -1274,6 +1279,14 @@ def main() -> None:
     if args.save_path is None:
         args.save_path = Path(f"outputs/evt_{args.task}_{args.mode}")
     args.save_path.mkdir(parents=True, exist_ok=True)
+
+    if args.overwrite and args._worker_range is None:
+        ep_jsonl = args.save_path.resolve() / "episodes.jsonl"
+        if ep_jsonl.is_file():
+            ep_jsonl.unlink()
+        shards_dir = args.save_path.resolve() / "shards"
+        if shards_dir.is_dir():
+            shutil.rmtree(shards_dir)
 
     if args.gpus and args._worker_range is None:
         gpu_list = [g.strip() for g in args.gpus.split(",") if g.strip()]
